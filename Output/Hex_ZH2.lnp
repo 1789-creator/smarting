@@ -6,6 +6,7 @@
 "..\..\output\stm32f10x_gpio.o"
 "..\..\output\stm32f10x_rcc.o"
 "..\..\output\main.o"
+"..\..\output\led.o"
 --library_type=microlib --strict --scatter "..\..\Output\Hex_ZH2.sct"
 --summary_stderr --info summarysizes --map --xref --callgraph --symbols
 --info sizes --info totals --info unused --info veneers
