@@ -7,6 +7,7 @@
 #include "bsp_led.h"
 #include "bsp_beep.h"
 #include "bsp_key.h"
+#include "bsp_usart.h"
 
 /* 七色灯每 1 秒切换一种颜色 */
 #define LED_STEP_MS  1000U
@@ -131,12 +132,19 @@ void App_Init(void)
 
     BSP_Key_SetCallback1(Led_Toggle);
     BSP_Key_SetCallback2(Beep_Toggle);
+
+    /* 初始化串口并打印提示信息 */
+    BSP_USART_Init();
+    BSP_USART_SendString("==== Task06 USART1 RXNE interrupt echo ====\r\n");
+    BSP_USART_SendString("Baud 115200 8-N-1. Type a char, MCU echoes it back.\r\n");
+    BSP_USART_SendString("KEY1 toggles LED, KEY2 toggles BEEP (task5 kept).\r\n");
 }
 
 /* 应用主循环任务，由 main 周期调用 */
 void App_Task(void)
 {
-    BSP_Time_Poll();   /* 轮询更新 1 ms 时基，不使用 SysTick 中断 */
+    BSP_Time_Poll();        /* 轮询更新 1 ms 时基，不使用 SysTick 中断 */
+    BSP_USART_EchoTask();   /* 回显最后输入的字符 */
     Led_Task();
     Beep_Task();
 }
