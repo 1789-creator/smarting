@@ -136,6 +136,7 @@ void App_Init(void)
 /* 应用主循环任务，由 main 周期调用 */
 void App_Task(void)
 {
+    BSP_Time_Poll();   /* 轮询更新 1 ms 时基，不使用 SysTick 中断 */
     Led_Task();
     Beep_Task();
 }

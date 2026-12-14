@@ -123,8 +123,8 @@ I (..\..\Libraries\FWlib\inc\stm32f10x_wwdg.h)(0x536651D0)
 I (..\..\Libraries\FWlib\inc\misc.h)(0x536651D0)
 F (..\..\User\main_k1k2.c)(0x6B1F385B)(-c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I..\..\Libraries\CMSIS -I..\..\User -I..\..\Libraries\FWlib\inc -I..\..\User\Led -I..\..\User\SysTick -I..\..\User\usart -I..\..\User\ds18b20 -I..\..\User\Key -I..\..\User\beep -I..\..\User\lcd -I..\..\User\bsp -I..\..\User\app-I C:\DY\acc\Demo_Code\Project\RVMDK£¨uv4£©\RTE-I C:\Keil_v5\ARM\PACK\Keil\STM32F1xx_DFP\2.4.1\Device\Include-I C:\Keil_v5\ARM\CMSIS\Include-D__UVISION_VERSION="515" -DSTM32F10X_HD -DSTM32F10X_HD -DUSE_STDPERIPH_DRIVER-o ..\..\output\main_k1k2.o --omf_browse ..\..\output\main_k1k2.crf --depend ..\..\output\main_k1k2.d)
 I (..\..\User\app\app.h)(0x6B1F386B)
-F (..\..\User\bsp\bsp_time.c)(0x6B1F385B)(-c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I..\..\Libraries\CMSIS -I..\..\User -I..\..\Libraries\FWlib\inc -I..\..\User\Led -I..\..\User\SysTick -I..\..\User\usart -I..\..\User\ds18b20 -I..\..\User\Key -I..\..\User\beep -I..\..\User\lcd -I..\..\User\bsp -I..\..\User\app-I C:\DY\acc\Demo_Code\Project\RVMDK£¨uv4£©\RTE-I C:\Keil_v5\ARM\PACK\Keil\STM32F1xx_DFP\2.4.1\Device\Include-I C:\Keil_v5\ARM\CMSIS\Include-D__UVISION_VERSION="515" -DSTM32F10X_HD -DSTM32F10X_HD -DUSE_STDPERIPH_DRIVER-o ..\..\output\bsp_time.o --omf_browse ..\..\output\bsp_time.crf --depend ..\..\output\bsp_time.d)
-I (..\..\User\bsp\bsp_time.h)(0x6B1F386B)
+F (..\..\User\bsp\bsp_time.c)(0x6B1F3CD8)(-c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I..\..\Libraries\CMSIS -I..\..\User -I..\..\Libraries\FWlib\inc -I..\..\User\Led -I..\..\User\SysTick -I..\..\User\usart -I..\..\User\ds18b20 -I..\..\User\Key -I..\..\User\beep -I..\..\User\lcd -I..\..\User\bsp -I..\..\User\app-I C:\DY\acc\Demo_Code\Project\RVMDK£¨uv4£©\RTE-I C:\Keil_v5\ARM\PACK\Keil\STM32F1xx_DFP\2.4.1\Device\Include-I C:\Keil_v5\ARM\CMSIS\Include-D__UVISION_VERSION="515" -DSTM32F10X_HD -DSTM32F10X_HD -DUSE_STDPERIPH_DRIVER-o ..\..\output\bsp_time.o --omf_browse ..\..\output\bsp_time.crf --depend ..\..\output\bsp_time.d)
+I (..\..\User\bsp\bsp_time.h)(0x6B1F3CD8)
 I (..\..\Libraries\CMSIS\stm32f10x.h)(0x6B115AF9)
 I (..\..\Libraries\CMSIS\core_cm3.h)(0x536651D0)
 I (C:\Keil_v5\ARM\ARMCC\include\stdint.h)(0x54C245B8)
@@ -243,10 +243,10 @@ I (..\..\Libraries\FWlib\inc\stm32f10x_tim.h)(0x536651D0)
 I (..\..\Libraries\FWlib\inc\stm32f10x_usart.h)(0x536651D0)
 I (..\..\Libraries\FWlib\inc\stm32f10x_wwdg.h)(0x536651D0)
 I (..\..\Libraries\FWlib\inc\misc.h)(0x536651D0)
-I (..\..\User\bsp\bsp_time.h)(0x6B1F386B)
-F (..\..\User\app\app.c)(0x6B1F3867)(-c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I..\..\Libraries\CMSIS -I..\..\User -I..\..\Libraries\FWlib\inc -I..\..\User\Led -I..\..\User\SysTick -I..\..\User\usart -I..\..\User\ds18b20 -I..\..\User\Key -I..\..\User\beep -I..\..\User\lcd -I..\..\User\bsp -I..\..\User\app-I C:\DY\acc\Demo_Code\Project\RVMDK£¨uv4£©\RTE-I C:\Keil_v5\ARM\PACK\Keil\STM32F1xx_DFP\2.4.1\Device\Include-I C:\Keil_v5\ARM\CMSIS\Include-D__UVISION_VERSION="515" -DSTM32F10X_HD -DSTM32F10X_HD -DUSE_STDPERIPH_DRIVER-o ..\..\output\app.o --omf_browse ..\..\output\app.crf --depend ..\..\output\app.d)
+I (..\..\User\bsp\bsp_time.h)(0x6B1F3CD8)
+F (..\..\User\app\app.c)(0x6B1F3CD8)(-c --cpu Cortex-M3 -D__MICROLIB -g -O0 --apcs=interwork --split_sections -I..\..\Libraries\CMSIS -I..\..\User -I..\..\Libraries\FWlib\inc -I..\..\User\Led -I..\..\User\SysTick -I..\..\User\usart -I..\..\User\ds18b20 -I..\..\User\Key -I..\..\User\beep -I..\..\User\lcd -I..\..\User\bsp -I..\..\User\app-I C:\DY\acc\Demo_Code\Project\RVMDK£¨uv4£©\RTE-I C:\Keil_v5\ARM\PACK\Keil\STM32F1xx_DFP\2.4.1\Device\Include-I C:\Keil_v5\ARM\CMSIS\Include-D__UVISION_VERSION="515" -DSTM32F10X_HD -DSTM32F10X_HD -DUSE_STDPERIPH_DRIVER-o ..\..\output\app.o --omf_browse ..\..\output\app.crf --depend ..\..\output\app.d)
 I (..\..\User\app\app.h)(0x6B1F386B)
-I (..\..\User\bsp\bsp_time.h)(0x6B1F386B)
+I (..\..\User\bsp\bsp_time.h)(0x6B1F3CD8)
 I (..\..\Libraries\CMSIS\stm32f10x.h)(0x6B115AF9)
 I (..\..\Libraries\CMSIS\core_cm3.h)(0x536651D0)
 I (C:\Keil_v5\ARM\ARMCC\include\stdint.h)(0x54C245B8)
