@@ -1,8 +1,8 @@
-..\..\output\bsp_key.o: ..\..\User\Key\bsp_key.c
-..\..\output\bsp_key.o: ..\..\User\Key\bsp_key.h
+..\..\output\bsp_key.o: ..\..\User\bsp\bsp_key.c
+..\..\output\bsp_key.o: ..\..\User\bsp\bsp_key.h
 ..\..\output\bsp_key.o: ..\..\Libraries\CMSIS\stm32f10x.h
 ..\..\output\bsp_key.o: ..\..\Libraries\CMSIS\core_cm3.h
-..\..\output\bsp_key.o: D:\Soft_Ware\MDK511\ARM\ARMCC\bin\..\include\stdint.h
+..\..\output\bsp_key.o: C:\Keil_v5\ARM\ARMCC\Bin\..\include\stdint.h
 ..\..\output\bsp_key.o: ..\..\Libraries\CMSIS\system_stm32f10x.h
 ..\..\output\bsp_key.o: ..\..\User\stm32f10x_conf.h
 ..\..\output\bsp_key.o: ..\..\Libraries\FWlib\inc\stm32f10x_adc.h
@@ -29,3 +29,4 @@
 ..\..\output\bsp_key.o: ..\..\Libraries\FWlib\inc\stm32f10x_usart.h
 ..\..\output\bsp_key.o: ..\..\Libraries\FWlib\inc\stm32f10x_wwdg.h
 ..\..\output\bsp_key.o: ..\..\Libraries\FWlib\inc\misc.h
+..\..\output\bsp_key.o: ..\..\User\bsp\bsp_time.h
