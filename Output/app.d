@@ -32,5 +32,4 @@
 ..\..\output\app.o: ..\..\Libraries\FWlib\inc\misc.h
 ..\..\output\app.o: ..\..\User\bsp\bsp_led.h
 ..\..\output\app.o: ..\..\User\bsp\bsp_beep.h
-..\..\output\app.o: ..\..\User\bsp\bsp_key.h
 ..\..\output\app.o: ..\..\User\bsp\bsp_usart.h

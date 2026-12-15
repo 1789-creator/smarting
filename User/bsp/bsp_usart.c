@@ -1,21 +1,15 @@
 /**
  * @file    bsp_usart.c
- * @brief   USART1 串口驱动：回显最后一个字符
+ * @brief   USART1 串口驱动：接收上位机单字节命令
  */
 #include "bsp_usart.h"
-#include "bsp_time.h"
 
 #define USART1_PORT     GPIOA
 #define USART1_TX_PIN   GPIO_Pin_9
 #define USART1_RX_PIN   GPIO_Pin_10
 
-/* 判断是单字符还是多字符输入的时间窗口 */
-#define RX_GROUP_TIMEOUT_MS  20U
-
-/* 本次收到的最后一个字符、字符个数、第一个字符到达时间 */
-static volatile uint8_t  s_rx_last;
-static volatile uint8_t  s_rx_count;
-static volatile uint32_t s_rx_start_ms;
+/* 收到命令字节后的回调 */
+static BSP_USART_CmdCallback s_cb;
 
 /* 初始化 USART1 和接收中断 */
 void BSP_USART_Init(void)
@@ -26,13 +20,13 @@ void BSP_USART_Init(void)
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_USART1, ENABLE);
 
-    /* PA9 复用推挽输出，作为 TX */
+    /* PA9 复用推挽输出作为 TX */
     gpio.GPIO_Pin = USART1_TX_PIN;
     gpio.GPIO_Mode = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
     GPIO_Init(USART1_PORT, &gpio);
 
-    /* PA10 浮空输入，作为 RX */
+    /* PA10 浮空输入作为 RX */
     gpio.GPIO_Pin = USART1_RX_PIN;
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
     GPIO_Init(USART1_PORT, &gpio);
@@ -57,7 +51,7 @@ void BSP_USART_Init(void)
     USART_Cmd(USART1, ENABLE);
 }
 
-/* 发送一个字节：先等发送寄存器空，再写入 */
+/* 发送一个字节 */
 void BSP_USART_SendByte(uint8_t data)
 {
     while (USART_GetFlagStatus(USART1, USART_FLAG_TXE) == RESET)
@@ -76,35 +70,21 @@ void BSP_USART_SendString(const char *str)
     }
 }
 
-/* 接收中断：只记录字符，不立刻回显，由 EchoTask 回显最后一个字符 */
-void USART1_IRQHandler(void)
+/* 注册命令回调 */
+void BSP_USART_SetCmdCallback(BSP_USART_CmdCallback cb)
 {
-    uint8_t ch;
-
-    if (USART_GetITStatus(USART1, USART_IT_RXNE) != RESET)
-    {
-        ch = (uint8_t)USART_ReceiveData(USART1);
-
-        if (s_rx_count == 0)
-        {
-            s_rx_start_ms = BSP_Time_GetMs();
-        }
-        s_rx_last = ch;   /* 始终记录最后一个字符 */
-        s_rx_count++;
-    }
+    s_cb = cb;
 }
 
-/* 主循环调用：窗口结束后回显最后收到的那个字符 */
-void BSP_USART_EchoTask(void)
+/* 接收中断：每收到一个字节就交给回调处理 */
+void USART1_IRQHandler(void)
 {
-    if (s_rx_count == 0)
+    if (USART_GetITStatus(USART1, USART_IT_RXNE) != RESET)
     {
-        return;
-    }
-
-    if ((BSP_Time_GetMs() - s_rx_start_ms) >= RX_GROUP_TIMEOUT_MS)
-    {
-        BSP_USART_SendByte(s_rx_last);   /* 只回显最后一个字符 */
-        s_rx_count = 0;
+        uint8_t ch = (uint8_t)USART_ReceiveData(USART1);
+        if (s_cb)
+        {
+            s_cb(ch);
+        }
     }
 }

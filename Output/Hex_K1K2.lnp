@@ -10,7 +10,6 @@
 "..\..\output\bsp_time.o"
 "..\..\output\bsp_led.o"
 "..\..\output\bsp_beep.o"
-"..\..\output\bsp_key.o"
 "..\..\output\app.o"
 "..\..\output\bsp_usart.o"
 --library_type=microlib --strict --scatter "..\..\Output\Hex_K1K2.sct"
