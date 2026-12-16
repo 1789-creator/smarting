@@ -1,35 +1,27 @@
 /**
  * @file    bsp_usart.c
- * @brief   USART1 串口驱动：接收上位机单字节命令
+ * @brief   USART1 串口驱动（轮询发送，用于向上位机上报 DHT11 数据）
  */
 #include "bsp_usart.h"
 
-#define USART1_PORT     GPIOA
-#define USART1_TX_PIN   GPIO_Pin_9
-#define USART1_RX_PIN   GPIO_Pin_10
-
-/* 收到命令字节后的回调 */
-static BSP_USART_CmdCallback s_cb;
-
-/* 初始化 USART1 和接收中断 */
+/* 初始化 USART1：PA9(TX)/PA10(RX)，115200 8N1 */
 void BSP_USART_Init(void)
 {
     GPIO_InitTypeDef gpio;
     USART_InitTypeDef usart;
-    NVIC_InitTypeDef nvic;
 
     RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOA | RCC_APB2Periph_USART1, ENABLE);
 
-    /* PA9 复用推挽输出作为 TX */
-    gpio.GPIO_Pin = USART1_TX_PIN;
+    /* PA9 复用推挽输出 -> TX */
+    gpio.GPIO_Pin = GPIO_Pin_9;
     gpio.GPIO_Mode = GPIO_Mode_AF_PP;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(USART1_PORT, &gpio);
+    GPIO_Init(GPIOA, &gpio);
 
-    /* PA10 浮空输入作为 RX */
-    gpio.GPIO_Pin = USART1_RX_PIN;
+    /* PA10 浮空输入 -> RX */
+    gpio.GPIO_Pin = GPIO_Pin_10;
     gpio.GPIO_Mode = GPIO_Mode_IN_FLOATING;
-    GPIO_Init(USART1_PORT, &gpio);
+    GPIO_Init(GPIOA, &gpio);
 
     usart.USART_BaudRate = 115200;
     usart.USART_WordLength = USART_WordLength_8b;
@@ -39,19 +31,10 @@ void BSP_USART_Init(void)
     usart.USART_Mode = USART_Mode_Rx | USART_Mode_Tx;
     USART_Init(USART1, &usart);
 
-    /* 使能 RXNE 接收中断 */
-    USART_ITConfig(USART1, USART_IT_RXNE, ENABLE);
-
-    nvic.NVIC_IRQChannel = USART1_IRQn;
-    nvic.NVIC_IRQChannelPreemptionPriority = 1;
-    nvic.NVIC_IRQChannelSubPriority = 0;
-    nvic.NVIC_IRQChannelCmd = ENABLE;
-    NVIC_Init(&nvic);
-
     USART_Cmd(USART1, ENABLE);
 }
 
-/* 发送一个字节 */
+/* 发送一个字节（阻塞等待发送完成） */
 void BSP_USART_SendByte(uint8_t data)
 {
     while (USART_GetFlagStatus(USART1, USART_FLAG_TXE) == RESET)
@@ -67,24 +50,5 @@ void BSP_USART_SendString(const char *str)
     {
         BSP_USART_SendByte((uint8_t)*str);
         str++;
-    }
-}
-
-/* 注册命令回调 */
-void BSP_USART_SetCmdCallback(BSP_USART_CmdCallback cb)
-{
-    s_cb = cb;
-}
-
-/* 接收中断：每收到一个字节就交给回调处理 */
-void USART1_IRQHandler(void)
-{
-    if (USART_GetITStatus(USART1, USART_IT_RXNE) != RESET)
-    {
-        uint8_t ch = (uint8_t)USART_ReceiveData(USART1);
-        if (s_cb)
-        {
-            s_cb(ch);
-        }
     }
 }
