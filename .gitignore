@@ -19,13 +19,3 @@ MDK-ARM/DebugConfig/
 *.bak
 JLinkLog.txt
 JLinkSettings.ini
-
-# ===== Qt 编译产物（不提交） =====
-HostApp/Qt/Makefile*
-HostApp/Qt/*.o
-HostApp/Qt/moc_*
-HostApp/Qt/ui_*
-HostApp/Qt/qrc_*
-HostApp/Qt/DHT11HostApp
-HostApp/Qt/*.user
-HostApp/Qt/build/
