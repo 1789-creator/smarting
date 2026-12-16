@@ -1,0 +1,31 @@
+# ===== Keil MDK 编译产物（不提交） =====
+Output/
+Listing/
+MDK-ARM/DebugConfig/
+*.o
+*.d
+*.crf
+*.axf
+*.hex
+*.dep
+*.lnp
+*.sct
+*.htm
+*.map
+*.uvoptx
+*.uvguix.*
+*.uvgui.*
+*.uvopt
+*.bak
+JLinkLog.txt
+JLinkSettings.ini
+
+# ===== Qt 编译产物（不提交） =====
+HostApp/Qt/Makefile*
+HostApp/Qt/*.o
+HostApp/Qt/moc_*
+HostApp/Qt/ui_*
+HostApp/Qt/qrc_*
+HostApp/Qt/DHT11HostApp
+HostApp/Qt/*.user
+HostApp/Qt/build/
