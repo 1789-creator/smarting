@@ -116,6 +116,9 @@ uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td)
     uint8_t buf[5];
     uint8_t i;
 
+    /* 关中断保护整段时序（约 25ms），避免 FreeRTOS 节拍/任务切换打断 DHT11 */
+    __disable_irq();
+
     /* 1. 主机起始信号：拉低 >= 18ms，再拉高 20~40us */
     DHT11_SetOutput();
     GPIO_ResetBits(DHT11_PORT, DHT11_PIN);
@@ -125,8 +128,6 @@ uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td)
 
     /* 2. 切换为输入，等待 DHT11 响应 */
     DHT11_SetInput();
-
-    __disable_irq();   /* 关闭中断保证时序 */
 
     if (!DHT11_WaitLevel(Bit_RESET, DHT11_TIMEOUT_US))
     {
