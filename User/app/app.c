@@ -1,28 +1,25 @@
 /**
  * @file    app.c
- * @brief   应用层：K1/K2 控制七色灯和 SOS 蜂鸣器，同时 DHT11 周期上报
+ * @brief   应用层（FreeRTOS）：K1/K2 控制七色灯和 SOS 蜂鸣器，DHT11 周期上报
  *
- * K1（PA0）：按下开/关七色灯，灯亮时每 500ms 切换一种颜色
- * K2（PC13）：按下开/关 SOS 蜂鸣器
- * DHT11：每 2 秒通过串口自动上报一次温湿度
+ * 任务划分：
+ *   vLedTask    优先级 2 —— K1 开关七色灯，灯亮时每 500ms 循环变色
+ *   vBeepTask   优先级 2 —— K2 开关 SOS 蜂鸣器
+ *   vDht11Task  优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
  */
 #include "app.h"
 #include <stdio.h>
-#include "bsp_time.h"
-#include "bsp_usart.h"
-#include "bsp_dht11.h"
+#include "FreeRTOS.h"
+#include "task.h"
+#include "semphr.h"
 #include "bsp_led.h"
 #include "bsp_beep.h"
+#include "bsp_usart.h"
+#include "bsp_dht11.h"
 #include "bsp_key.h"
 
-/* 七色灯每 500ms 切换一种颜色 */
-#define LED_STEP_MS  500U
-
 /* SOS 节奏表长度 */
-#define SOS_COUNT    18U
-
-/* DHT11 上报周期 */
-#define REPORT_MS    2000U
+#define SOS_COUNT   18U
 
 /* 一个 SOS 节拍：on 表示响/停，ms 表示持续时间 */
 typedef struct
@@ -31,7 +28,7 @@ typedef struct
     uint16_t ms;
 } SosStep;
 
-/* SOS：三个短音、三个长音、三个短音，最后停 1.4 s */
+/* SOS：三个短音、三个长音、三个短音，最后停 1.4s */
 static const SosStep s_sos[SOS_COUNT] =
 {
     {1, 200}, {0, 200}, {1, 200}, {0, 200}, {1, 200}, {0, 600},
@@ -39,150 +36,112 @@ static const SosStep s_sos[SOS_COUNT] =
     {1, 200}, {0, 200}, {1, 200}, {0, 200}, {1, 200}, {0, 1400}
 };
 
-/* 七色灯开关和当前状态 */
-static uint8_t  s_led_on;
-static uint32_t s_led_index;
-static uint32_t s_led_last_ms;
+/* K1/K2 按键信号量 */
+static SemaphoreHandle_t s_k1_sem;
+static SemaphoreHandle_t s_k2_sem;
 
-/* 蜂鸣器开关和当前状态 */
-static uint8_t  s_beep_on;
-static uint32_t s_sos_index;
-static uint32_t s_sos_last_ms;
-
-/* DHT11 上报时间基准 */
-static uint32_t s_report_last_ms;
-
-/* K1 按下回调：开启或关闭七色灯 */
-static void Led_Toggle(void)
+/* 七色灯任务：等 K1 按下开灯，500ms 循环变色，再按 K1 关灯 */
+static void vLedTask(void *pv)
 {
-    s_led_on = !s_led_on;
+    uint8_t color;
 
-    if (s_led_on)
+    for (;;)
     {
-        s_led_index = 0;
-        s_led_last_ms = BSP_Time_GetMs();
-        BSP_LED_ShowIndex(0);   /* 从红色开始 */
-    }
-    else
-    {
-        BSP_LED_Off();
+        /* 阻塞等待 K1 按下 */
+        if (xSemaphoreTake(s_k1_sem, portMAX_DELAY) == pdTRUE)
+        {
+            color = 0;
+            BSP_LED_ShowIndex(0);
+
+            for (;;)
+            {
+                /* 等 500ms；期间再按 K1 则关灯退出 */
+                if (xSemaphoreTake(s_k1_sem, pdMS_TO_TICKS(500)) == pdTRUE)
+                {
+                    BSP_LED_Off();
+                    break;
+                }
+                color = (uint8_t)((color + 1) % BSP_LED_COLOR_COUNT);
+                BSP_LED_ShowIndex(color);
+            }
+        }
     }
 }
 
-/* K2 按下回调：开启或关闭 SOS 蜂鸣器 */
-static void Beep_Toggle(void)
+/* 蜂鸣器任务：等 K2 按下播放 SOS，再按 K2 提前停止 */
+static void vBeepTask(void *pv)
 {
-    s_beep_on = !s_beep_on;
+    uint32_t i;
 
-    if (s_beep_on)
+    for (;;)
     {
-        s_sos_index = 0;
-        s_sos_last_ms = BSP_Time_GetMs();
-        BSP_Beep_On();   /* 立即开始第一声 */
-    }
-    else
-    {
-        BSP_Beep_Off();
-    }
-}
-
-/* 七色灯任务：每 1 秒显示下一种颜色 */
-static void Led_Task(void)
-{
-    if (!s_led_on)
-    {
-        return;
-    }
-
-    if ((BSP_Time_GetMs() - s_led_last_ms) >= LED_STEP_MS)
-    {
-        s_led_last_ms = BSP_Time_GetMs();
-        s_led_index++;
-        if (s_led_index >= BSP_LED_COLOR_COUNT)
+        if (xSemaphoreTake(s_k2_sem, portMAX_DELAY) == pdTRUE)
         {
-            s_led_index = 0;
-        }
-        BSP_LED_ShowIndex((uint8_t)s_led_index);
-    }
-}
+            for (i = 0; i < SOS_COUNT; i++)
+            {
+                if (s_sos[i].on)
+                {
+                    BSP_Beep_On();
+                }
+                else
+                {
+                    BSP_Beep_Off();
+                }
 
-/* 蜂鸣器任务：按 SOS 表顺序控制 PA8 响或停 */
-static void Beep_Task(void)
-{
-    if (!s_beep_on)
-    {
-        return;
-    }
-
-    if ((BSP_Time_GetMs() - s_sos_last_ms) >= s_sos[s_sos_index].ms)
-    {
-        s_sos_last_ms = BSP_Time_GetMs();
-        s_sos_index++;
-        if (s_sos_index >= SOS_COUNT)
-        {
-            s_sos_index = 0;
-        }
-
-        if (s_sos[s_sos_index].on)
-        {
-            BSP_Beep_On();
-        }
-        else
-        {
+                if (xSemaphoreTake(s_k2_sem, pdMS_TO_TICKS(s_sos[i].ms)) == pdTRUE)
+                {
+                    BSP_Beep_Off();   /* 再按 K2 提前停止 */
+                    break;
+                }
+            }
             BSP_Beep_Off();
         }
     }
 }
 
-/* DHT11 上报任务：每 2 秒读一次并发送 */
-static void Dht11_Report_Task(void)
+/* DHT11 任务：每 2 秒采集并上报 */
+static void vDht11Task(void *pv)
 {
     uint8_t hi, hd, ti, td;
+    uint8_t r;
     char msg[48];
 
-    if ((BSP_Time_GetMs() - s_report_last_ms) < REPORT_MS)
+    for (;;)
     {
-        return;
-    }
-    s_report_last_ms = BSP_Time_GetMs();
+        r = DHT11_Read(&hi, &hd, &ti, &td);
+        if (r == DHT11_OK)
+        {
+            sprintf(msg, "T:%d.%dC H:%d.%d%%\r\n", ti, td, hi, hd);
+        }
+        else if (r == DHT11_ERR_NOACK)
+        {
+            sprintf(msg, "DHT11 no response (check wire/power)\r\n");
+        }
+        else
+        {
+            sprintf(msg, "DHT11 checksum error\r\n");
+        }
+        BSP_USART_SendString(msg);
 
-    uint8_t r = DHT11_Read(&hi, &hd, &ti, &td);
-    if (r == DHT11_OK)
-    {
-        sprintf(msg, "T:%d.%dC H:%d.%d%%\r\n", ti, td, hi, hd);
+        vTaskDelay(pdMS_TO_TICKS(2000));
     }
-    else if (r == DHT11_ERR_NOACK)
-    {
-        sprintf(msg, "DHT11 no response (check wire/power)\r\n");
-    }
-    else
-    {
-        sprintf(msg, "DHT11 checksum error\r\n");
-    }
-    BSP_USART_SendString(msg);
 }
 
-/* 初始化所有模块，并注册两个按键的回调 */
+/* 初始化外设、创建信号量与任务 */
 void App_Init(void)
 {
-    BSP_Time_Init();
     BSP_LED_Init();
     BSP_Beep_Init();
-    BSP_Key_Init();
     BSP_USART_Init();
     DHT11_Init();
 
-    BSP_Key_SetCallback1(Led_Toggle);
-    BSP_Key_SetCallback2(Beep_Toggle);
+    s_k1_sem = xSemaphoreCreateBinary();
+    s_k2_sem = xSemaphoreCreateBinary();
+    BSP_Key_Init(s_k1_sem, s_k2_sem);
 
-    s_report_last_ms = BSP_Time_GetMs();
-    BSP_USART_SendString("DHT11 report on; K1=LED K2=beep\r\n");
-}
+    xTaskCreate(vLedTask, "led",   configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
+    xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
+    xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
 
-/* 应用主循环任务，由 main 周期调用 */
-void App_Task(void)
-{
-    Led_Task();
-    Beep_Task();
-    Dht11_Report_Task();
+    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep\r\n");
 }

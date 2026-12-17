@@ -1,19 +1,15 @@
 /**
  ******************************************************************************
  * @file    bsp_dht11.c
- * @brief   DHT11 单总线温湿度传感器驱动
+ * @brief   DHT11 单总线温湿度传感器驱动（TIM2 微秒/毫秒延时，不依赖 SysTick）
  *
  * 协议时序：
  *   主机起始：拉低 >= 18ms，再拉高 20~40us 后释放总线
  *   DHT11 响应：低 80us -> 高 80us -> 低 50us（数据起始）
- *   40 位数据：每位 = 低 50us + 高电平，
- *              高电平 26~28us 表示 0，高电平 70us 表示 1
- *
- * 微秒延时使用 TIM2（1MHz 自由运行计数器），精度高且不依赖 SysTick。
+ *   40 位数据：每位 = 低 50us + 高电平，高电平 26~28us 为 0，70us 为 1
  ******************************************************************************
  */
 #include "bsp_dht11.h"
-#include "bsp_time.h"
 
 /* DHT11 数据线：PE6（可自行修改） */
 #define DHT11_PORT    GPIOE
@@ -28,6 +24,15 @@ static void DelayUs(uint32_t us)
     TIM2->CNT = 0;
     while (TIM2->CNT < us)
     {
+    }
+}
+
+/* 毫秒延时：循环调用微秒延时，避免依赖 SysTick */
+static void DelayMs(uint32_t ms)
+{
+    while (ms--)
+    {
+        DelayUs(1000);
     }
 }
 
@@ -94,13 +99,12 @@ static uint8_t DHT11_ReadByte(void)
 
 void DHT11_Init(void)
 {
-    /* 配置 TIM2 为 1MHz 自由运行计数器，用作微秒延时 */
+    /* 配置 TIM2 为 1MHz 自由运行计数器 */
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_TIM2, ENABLE);
-    SystemCoreClockUpdate();
-    TIM2->PSC = (SystemCoreClock / 1000000UL) - 1UL;   /* 1us 计 1 次 */
-    TIM2->ARR = 0xFFFF;                                 /* 最大 65535us */
-    TIM2->EGR = TIM_EGR_UG;                             /* 立即更新 PSC/ARR */
-    TIM2->CR1 = TIM_CR1_CEN;                            /* 启动计数 */
+    TIM2->PSC = (SystemCoreClock / 1000000UL) - 1UL;
+    TIM2->ARR = 0xFFFF;
+    TIM2->EGR = TIM_EGR_UG;
+    TIM2->CR1 = TIM_CR1_CEN;
 
     RCC_APB2PeriphClockCmd(DHT11_RCC, ENABLE);
     DHT11_SetOutput();
@@ -115,7 +119,7 @@ uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td)
     /* 1. 主机起始信号：拉低 >= 18ms，再拉高 20~40us */
     DHT11_SetOutput();
     GPIO_ResetBits(DHT11_PORT, DHT11_PIN);
-    BSP_DelayMs(20);
+    DelayMs(20);
     GPIO_SetBits(DHT11_PORT, DHT11_PIN);
     DelayUs(30);
 

@@ -369,7 +369,7 @@
               <MiscControls></MiscControls>
               <Define>STM32F10X_HD, USE_STDPERIPH_DRIVER</Define>
               <Undefine></Undefine>
-              <IncludePath>..\Libraries\CMSIS;..\User;..\User\app;..\User\bsp;..\Libraries\FWlib\inc</IncludePath>
+              <IncludePath>..\Libraries\CMSIS;..\User;..\User\app;..\User\bsp;..\Libraries\FWlib\inc;..\FreeRTOS;..\FreeRTOS\include;..\FreeRTOS\portable\ARM_CM3</IncludePath>
             </VariousControls>
           </Cads>
           <Aads>
@@ -533,16 +533,6 @@
               <FilePath>..\User\bsp\bsp_key.h</FilePath>
             </File>
             <File>
-              <FileName>bsp_time.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\bsp\bsp_time.c</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_time.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\User\bsp\bsp_time.h</FilePath>
-            </File>
-            <File>
               <FileName>bsp_usart.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\bsp\bsp_usart.c</FilePath>
@@ -556,6 +546,46 @@
               <FileName>stm32f10x_conf.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\User\stm32f10x_conf.h</FilePath>
+            </File>
+          </Files>
+        </Group>
+        <Group>
+          <GroupName>FreeRTOS</GroupName>
+          <Files>
+            <File>
+              <FileName>tasks.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\FreeRTOS\tasks.c</FilePath>
+            </File>
+            <File>
+              <FileName>queue.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\FreeRTOS\queue.c</FilePath>
+            </File>
+            <File>
+              <FileName>list.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\FreeRTOS\list.c</FilePath>
+            </File>
+            <File>
+              <FileName>port.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\FreeRTOS\portable\ARM_CM3\port.c</FilePath>
+            </File>
+            <File>
+              <FileName>portmacro.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\FreeRTOS\portable\ARM_CM3\portmacro.h</FilePath>
+            </File>
+            <File>
+              <FileName>heap_4.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\FreeRTOS\portable\MemMang\heap_4.c</FilePath>
+            </File>
+            <File>
+              <FileName>FreeRTOSConfig.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\FreeRTOS\FreeRTOSConfig.h</FilePath>
             </File>
           </Files>
         </Group>
