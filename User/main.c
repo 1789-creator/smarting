@@ -1,25 +1,22 @@
 /**
- ******************************************************************************
  * @file    main.c
- * @brief   DHT11 温湿度读取并通过 USART1 上报上位机
- *
- * 硬件接线：
- *   DHT11 DATA  -> PB11
- *   USART1 TX   -> PA9   (接 USB-TTL 的 RXD)
- *   USART1 RX   -> PA10  (接 USB-TTL 的 TXD)
- *   波特率 115200，8 位数据位，1 位停止位，无校验
- *
- * 上报格式（每 2 秒一条）：T:25.0C H:45.0%
- ******************************************************************************
+ * @brief   FreeRTOS 入口：初始化外设并启动调度器
  */
+#include "stm32f10x.h"
 #include "app.h"
+#include "FreeRTOS.h"
+#include "task.h"
 
 int main(void)
 {
-    App_Init();          /* 初始化时基、串口、DHT11 */
+    /* FreeRTOS 要求 4 位全部作为抢占优先级（Group 4） */
+    NVIC_PriorityGroupConfig(NVIC_PriorityGroup_4);
+
+    App_Init();              /* 初始化外设、信号量并创建任务 */
+
+    vTaskStartScheduler();   /* 启动调度器，不再返回 */
 
     while (1)
     {
-        App_Task();      /* 周期读取并上报温湿度 */
     }
 }

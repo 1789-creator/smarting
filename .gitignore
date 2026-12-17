@@ -1,3 +1,6 @@
+# ===== FreeRTOS 原始解压目录（只保留精简后的 FreeRTOS/） =====
+FreeRTOS-9.0.0/
+
 # ===== Keil MDK 编译产物（不提交） =====
 Output/
 Listing/
