@@ -25,8 +25,8 @@
  * 注意：emWin 自带字体只含 ASCII，姓名/班级请先用拼音或英文填写；
  *       如需显示中文，需要另外添加中文字库。 */
 #define DISPLAY_NAME    "Zhang San"
-#define DISPLAY_CLASS   "Class 2101"
-#define DISPLAY_ID      "20210001"
+#define DISPLAY_CLASS   "Class 2"
+#define DISPLAY_ID      "249051191072"
 
 /* SOS 节奏表长度 */
 #define SOS_COUNT   18U
