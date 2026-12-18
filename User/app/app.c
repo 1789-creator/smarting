@@ -3,20 +3,30 @@
  * @brief   应用层（FreeRTOS）：K1/K2 控制七色灯和 SOS 蜂鸣器，DHT11 周期上报
  *
  * 任务划分：
- *   vLedTask    优先级 2 —— K1 开关七色灯，灯亮时每 500ms 循环变色
+ *   vLedTask    优先级 2 —— K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色
  *   vBeepTask   优先级 2 —— K2 开关 SOS 蜂鸣器
  *   vDht11Task  优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
+ *   vDisplayTask 优先级 1 —— 用 STemWin 在 LCD 上显示温湿度与日期时间
  */
 #include "app.h"
 #include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
+#include "GUI.h"
 #include "bsp_led.h"
 #include "bsp_beep.h"
 #include "bsp_usart.h"
 #include "bsp_dht11.h"
 #include "bsp_key.h"
+#include "bsp_rtc.h"
+
+/* ===== 个人信息（改成你自己的即可） =====
+ * 注意：emWin 自带字体只含 ASCII，姓名/班级请先用拼音或英文填写；
+ *       如需显示中文，需要另外添加中文字库。 */
+#define DISPLAY_NAME    "Zhang San"
+#define DISPLAY_CLASS   "Class 2101"
+#define DISPLAY_ID      "20210001"
 
 /* SOS 节奏表长度 */
 #define SOS_COUNT   18U
@@ -40,6 +50,14 @@ static const SosStep s_sos[SOS_COUNT] =
 static SemaphoreHandle_t s_k1_sem;
 static SemaphoreHandle_t s_k2_sem;
 
+/* 供显示任务读取的 DHT11 数据（放大 10 倍，避免浮点） */
+static volatile int16_t s_temp10;
+static volatile int16_t s_humi10;
+static volatile uint8_t s_dht_valid;
+
+/* LCD 当前显示页面：0 = 温湿度/时间，1 = 姓名/班级/学号 */
+static volatile uint8_t s_page;
+
 /* 七色灯任务：等 K1 按下开灯，500ms 循环变色，再按 K1 关灯 */
 static void vLedTask(void *pv)
 {
@@ -50,6 +68,7 @@ static void vLedTask(void *pv)
         /* 阻塞等待 K1 按下 */
         if (xSemaphoreTake(s_k1_sem, portMAX_DELAY) == pdTRUE)
         {
+            s_page = (uint8_t)(s_page ^ 1U);   /* K1 同时切换 LCD 页面 */
             color = 0;
             BSP_LED_ShowIndex(0);
 
@@ -58,6 +77,7 @@ static void vLedTask(void *pv)
                 /* 等 500ms；期间再按 K1 则关灯退出 */
                 if (xSemaphoreTake(s_k1_sem, pdMS_TO_TICKS(500)) == pdTRUE)
                 {
+                    s_page = (uint8_t)(s_page ^ 1U);   /* K1 同时切换 LCD 页面 */
                     BSP_LED_Off();
                     break;
                 }
@@ -111,6 +131,9 @@ static void vDht11Task(void *pv)
         r = DHT11_Read(&hi, &hd, &ti, &td);
         if (r == DHT11_OK)
         {
+            s_temp10 = (int16_t)(ti * 10 + td);
+            s_humi10 = (int16_t)(hi * 10 + hd);
+            s_dht_valid = 1;
             sprintf(msg, "T:%d.%dC H:%d.%d%%\r\n", ti, td, hi, hd);
         }
         else if (r == DHT11_ERR_NOACK)
@@ -127,6 +150,123 @@ static void vDht11Task(void *pv)
     }
 }
 
+/* 显示任务：用 STemWin 在 LCD 上显示页面
+ *   页面 0：DHT11 温湿度 + 时间/日期
+ *   页面 1：姓名 / 班级 / 学号
+ * 每按一次 K1 在两个页面之间切换。 */
+static void vDisplayTask(void *pv)
+{
+    char buf[32];
+    int16_t t, h;
+    uint16_t year;
+    uint8_t month, day, hour, minute, second;
+    uint8_t page;
+    uint8_t drawn = 0xFF;
+
+    GUI_Init();                       /* 初始化 emWin，内部会调用 ILI9341_Init 点亮屏幕 */
+    GUI_SetBkColor(GUI_BLACK);
+    GUI_Clear();
+
+    for (;;)
+    {
+        page = s_page;
+
+        /* 页面发生变化时，重画该页的固定内容 */
+        if (page != drawn)
+        {
+            drawn = page;
+            GUI_SetBkColor(GUI_BLACK);
+            GUI_Clear();
+
+            if (page == 0)
+            {
+                /* 页面 0：温湿度 + 时间/日期 */
+                GUI_SetColor(GUI_WHITE);
+                GUI_SetFont(&GUI_Font16B_1);
+                GUI_DispStringAt("DHT11 Monitor", 20, 12);
+
+                GUI_SetColor(GUI_GRAY);
+                GUI_DrawHLine(40, 10, 230);
+
+                GUI_SetColor(GUI_YELLOW);
+                GUI_DispStringAt("Temp:", 15, 70);
+                GUI_DispStringAt("Humi:", 15, 125);
+                GUI_SetColor(GUI_CYAN);
+                GUI_DispStringAt("Time:", 15, 180);
+                GUI_SetColor(GUI_LIGHTGRAY);
+                GUI_DispStringAt("Date:", 15, 235);
+            }
+            else
+            {
+                /* 页面 1：姓名 / 班级 / 学号 */
+                GUI_SetColor(GUI_WHITE);
+                GUI_SetFont(&GUI_Font16B_1);
+                GUI_DispStringAt("Student Info", 20, 20);
+
+                GUI_SetColor(GUI_GRAY);
+                GUI_DrawHLine(48, 10, 230);
+
+                GUI_SetColor(GUI_YELLOW);
+                GUI_DispStringAt("Name:", 15, 90);
+                GUI_SetColor(GUI_CYAN);
+                GUI_DispStringAt("Class:", 15, 150);
+                GUI_SetColor(GUI_LIGHTGRAY);
+                GUI_DispStringAt("ID:", 15, 210);
+
+                /* 个人信息内容（修改 DISPLAY_NAME / DISPLAY_CLASS / DISPLAY_ID 宏） */
+                GUI_SetColor(GUI_WHITE);
+                GUI_DispStringAt(DISPLAY_NAME, 15, 115);
+                GUI_DispStringAt(DISPLAY_CLASS, 15, 175);
+                GUI_DispStringAt(DISPLAY_ID, 15, 235);
+            }
+        }
+
+        /* 页面 0 才需要刷新温湿度与时间 */
+        if (page == 0)
+        {
+            GUI_SetFont(&GUI_Font24B_1);
+
+            if (s_dht_valid)
+            {
+                GUI_SetColor(GUI_ORANGE);
+                t = s_temp10;
+                sprintf(buf, "%2d.%d C ", (int)(t / 10), (int)(t % 10));
+            }
+            else
+            {
+                GUI_SetColor(GUI_GRAY);
+                sprintf(buf, " --.- C ");
+            }
+            GUI_DispStringAt(buf, 85, 70);
+
+            if (s_dht_valid)
+            {
+                GUI_SetColor(GUI_GREEN);
+                h = s_humi10;
+                sprintf(buf, "%2d.%d %% ", (int)(h / 10), (int)(h % 10));
+            }
+            else
+            {
+                GUI_SetColor(GUI_GRAY);
+                sprintf(buf, " --.- %% ");
+            }
+            GUI_DispStringAt(buf, 85, 125);
+
+            GUI_SetColor(GUI_WHITE);
+            BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
+            sprintf(buf, "%02d:%02d:%02d", hour, minute, second);
+            GUI_DispStringAt(buf, 85, 180);
+
+            GUI_SetFont(&GUI_Font16B_1);
+            GUI_SetColor(GUI_LIGHTGRAY);
+            sprintf(buf, "%04d-%02d-%02d", year, month, day);
+            GUI_DispStringAt(buf, 85, 235);
+        }
+
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+}
+
 /* 初始化外设、创建信号量与任务 */
 void App_Init(void)
 {
@@ -134,6 +274,7 @@ void App_Init(void)
     BSP_Beep_Init();
     BSP_USART_Init();
     DHT11_Init();
+    BSP_RTC_Init();
 
     s_k1_sem = xSemaphoreCreateBinary();
     s_k2_sem = xSemaphoreCreateBinary();
@@ -142,6 +283,7 @@ void App_Init(void)
     xTaskCreate(vLedTask, "led",   configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
+    xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 8, NULL, 1, NULL);
 
     BSP_USART_SendString("FreeRTOS: K1=LED K2=beep\r\n");
 }
