@@ -54,33 +54,31 @@ static void ILI9341_GPIO_Config(void)
 {
     GPIO_InitTypeDef gpio;
 
-    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOD | RCC_APB2Periph_GPIOE |
-                           RCC_APB2Periph_GPIOF | RCC_APB2Periph_GPIOG, ENABLE);
+    RCC_APB2PeriphClockCmd(RCC_APB2Periph_GPIOD | RCC_APB2Periph_GPIOE, ENABLE);
 
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
     gpio.GPIO_Mode = GPIO_Mode_AF_PP;
 
-    /* FSMC 数据线 D0~D3、D13~D15 以及 NOE(PD4)/NWE(PD5) */
-    gpio.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_4 | GPIO_Pin_5 |
-                    GPIO_Pin_8 | GPIO_Pin_9 | GPIO_Pin_10 | GPIO_Pin_14 | GPIO_Pin_15;
+    /* FSMC 数据线 D0~D3、D13~D15，NOE(PD4)/NWE(PD5)/NE1(PD7)/A16(PD11) */
+    gpio.GPIO_Pin = GPIO_Pin_0 | GPIO_Pin_1 | GPIO_Pin_4 | GPIO_Pin_5 | GPIO_Pin_7 |
+                    GPIO_Pin_8 | GPIO_Pin_9 | GPIO_Pin_10 | GPIO_Pin_11 |
+                    GPIO_Pin_14 | GPIO_Pin_15;
     GPIO_Init(GPIOD, &gpio);
 
-    /* FSMC 地址线 A23(PE2) 以及数据线 D4~D12(PE7~PE15) */
-    gpio.GPIO_Pin = GPIO_Pin_2 | GPIO_Pin_7 | GPIO_Pin_8 | GPIO_Pin_9 | GPIO_Pin_10 |
+    /* FSMC 数据线 D4~D12 (PE7~PE15) */
+    gpio.GPIO_Pin = GPIO_Pin_7 | GPIO_Pin_8 | GPIO_Pin_9 | GPIO_Pin_10 |
                     GPIO_Pin_11 | GPIO_Pin_12 | GPIO_Pin_13 | GPIO_Pin_14 | GPIO_Pin_15;
     GPIO_Init(GPIOE, &gpio);
 
-    /* FSMC_NE4(PG12) 作为 LCD 片选 */
-    gpio.GPIO_Pin = GPIO_Pin_12;
-    GPIO_Init(GPIOG, &gpio);
-
-    /* 复位 PG11、背光 PG6 用普通推挽输出 */
+    /* 复位 PE1、背光 PD12 用普通推挽输出 */
     gpio.GPIO_Mode = GPIO_Mode_Out_PP;
-    gpio.GPIO_Pin = GPIO_Pin_11 | GPIO_Pin_6;
-    GPIO_Init(GPIOG, &gpio);
+    gpio.GPIO_Pin = GPIO_Pin_1;
+    GPIO_Init(GPIOE, &gpio);
+    gpio.GPIO_Pin = GPIO_Pin_12;
+    GPIO_Init(GPIOD, &gpio);
 
-    GPIO_SetBits(GPIOG, GPIO_Pin_11);     /* RST 默认释放 */
-    GPIO_ResetBits(GPIOG, GPIO_Pin_6);    /* BK 低电平点亮背光 */
+    GPIO_SetBits(GPIOE, GPIO_Pin_1);      /* RST 默认释放 */
+    GPIO_ResetBits(GPIOD, GPIO_Pin_12);   /* BK 低电平点亮背光 */
 }
 
 /* 配置 FSMC 为异步 NOR 模式 B（8080 时序） */
@@ -99,7 +97,7 @@ static void ILI9341_FSMC_Config(void)
     readWriteTiming.FSMC_DataLatency           = 0x00;
     readWriteTiming.FSMC_AccessMode            = FSMC_AccessMode_B;
 
-    FSMC_NORSRAMInitStructure.FSMC_Bank                  = FSMC_Bank1_NORSRAM4;
+    FSMC_NORSRAMInitStructure.FSMC_Bank                  = FSMC_Bank1_NORSRAM1;
     FSMC_NORSRAMInitStructure.FSMC_DataAddressMux        = FSMC_DataAddressMux_Disable;
     FSMC_NORSRAMInitStructure.FSMC_MemoryType            = FSMC_MemoryType_NOR;
     FSMC_NORSRAMInitStructure.FSMC_MemoryDataWidth       = FSMC_MemoryDataWidth_16b;
@@ -116,7 +114,7 @@ static void ILI9341_FSMC_Config(void)
     FSMC_NORSRAMInitStructure.FSMC_WriteTimingStruct     = &readWriteTiming;
 
     FSMC_NORSRAMInit(&FSMC_NORSRAMInitStructure);
-    FSMC_NORSRAMCmd(FSMC_Bank1_NORSRAM4, ENABLE);
+    FSMC_NORSRAMCmd(FSMC_Bank1_NORSRAM1, ENABLE);
 }
 
 /* 向 ILI9341 写入初始化寄存器配置 */
@@ -276,14 +274,14 @@ void ILI9341_Init(void)
     ILI9341_GPIO_Config();
     ILI9341_FSMC_Config();
 
-    /* 硬件复位 */
-    GPIO_ResetBits(GPIOG, GPIO_Pin_11);
-    ILI9341_Delay(0x5FFFF);
-    GPIO_SetBits(GPIOG, GPIO_Pin_11);
-    ILI9341_Delay(0x5FFFF);
-
     /* 点亮背光（低电平有效） */
-    GPIO_ResetBits(GPIOG, GPIO_Pin_6);
+    GPIO_ResetBits(GPIOD, GPIO_Pin_12);
+
+    /* 硬件复位 */
+    GPIO_ResetBits(GPIOE, GPIO_Pin_1);
+    ILI9341_Delay(0x5FFFF);
+    GPIO_SetBits(GPIOE, GPIO_Pin_1);
+    ILI9341_Delay(0x5FFFF);
 
     /* 读取控制器 ID（读不到时默认按 ILI9341 处理） */
     uint16_t id = ILI9341_ReadID();

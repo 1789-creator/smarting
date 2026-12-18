@@ -14,7 +14,7 @@
 | 按键 K1    | PA0 | 高电平按下（外部下拉） |
 | 按键 K2    | PC13 | 高电平按下 |
 | USART1 TX/RX | PA9 / PA10 | 115200 8N1 |
-| LCD（FSMC） | PG12=CS(NE4)、PE2=DC(A23)、PD4=NOE、PD5=NWE、PD0/1/4/5/8/9/10/14/15 + PE7~PE15=D0~D15、PG11=RST、PG6=BK | 野火 3.2 寸 ILI9341 屏，低电平背光 |
+| LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火 3.2 寸 ILI9341 屏，低电平背光 |
 
 ## 功能（FreeRTOS 任务划分）
 
@@ -58,7 +58,7 @@
 - FreeRTOS 使用 SysTick 作为系统节拍（`configTICK_RATE_HZ = 1000`），中断优先级分组为 `NVIC_PriorityGroup_4`；
 - DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；
 - 按键 EXTI 中断优先级设为 6（≥ `configMAX_SYSCALL_INTERRUPT_PRIORITY` 的 5），符合 FreeRTOS 从 ISR 调用 API 的要求；
-- LCD 通过 FSMC Bank1 NORSRAM4（命令地址 0x6C000000、数据地址 0x6D000000）以 16 位总线驱动 ILI9341，emWin 使用 32KB 内部 SRAM 缓冲（`GUIConf.c`）；
+- LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动 ILI9341，emWin 使用 32KB 内部 SRAM 缓冲（`GUIConf.c`）；
 - 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI），首次上电从 2026-01-01 00:00:00 开始计数，由 `bsp_rtc.c` 换算为日期时间；
 - emWin 与 FreeRTOS 通过 `GUI_X_FreeRTOS.c` 适配（工程已定义 `OS_SUPPORT`，`GUI_OS=1`）。
 

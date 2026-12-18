@@ -1,19 +1,19 @@
 /**
  ******************************************************************************
  * @file    bsp_ili9341_lcd.h
- * @brief   野火 STM32F103 开发板 ILI9341 LCD 驱动接口
+ * @brief   野火 STM32F103 开发板（指南者/V3 接口）ILI9341 LCD 驱动接口
  *
- * 硬件连接（野火霸道/指南者，FSMC）+ 16 位数据宽度：
- *   FSMC_NE4  = PG12 -> LCD CS
- *   FSMC_A23  = PE2  -> LCD DC/RS
+ * 硬件连接（FSMC，16 位数据宽度）：
+ *   FSMC_NE1  = PD7  -> LCD CS
+ *   FSMC_A16  = PD11 -> LCD DC/RS
  *   FSMC_NWE  = PD5  -> LCD WR
  *   FSMC_NOE  = PD4  -> LCD RD
- *   FSMC_D0~D15：PD0/1/4/5/8/9/10/14/15 + PE7~PE15
- *   LCD_RST   = PG11
- *   LCD_BK    = PG6 （低电平点亮）
+ *   FSMC_D0~D15：PD14/PD15/PD0/PD1/PE7~PE15/PD8/PD9/PD10
+ *   LCD_RST   = PE1
+ *   LCD_BK    = PD12（低电平点亮）
  *
- * 地址计算：Bank1 NORSRAM4 基址 0x6C000000，A23 作为命令/数据选择，
- *          由于 16 位总线 HADDR 与 FSMC_A 左移一位，数据地址为 0x6D000000。
+ * 地址计算：Bank1 NORSRAM1 基址 0x60000000，A16 作为命令/数据选择，
+ *          由于 16 位总线 HADDR 与 FSMC_A 左移一位，数据地址为 0x60020000。
  ******************************************************************************
  */
 #ifndef __BSP_ILI9341_LCD_H
@@ -31,8 +31,8 @@
 #define LCDID_UNKNOWN   0x0000
 
 /* FSMC 访问地址 */
-#define FSMC_Addr_ILI9341_CMD    ((uint32_t)0x6C000000)
-#define FSMC_Addr_ILI9341_DATA   ((uint32_t)0x6D000000)
+#define FSMC_Addr_ILI9341_CMD    ((uint32_t)0x60000000)
+#define FSMC_Addr_ILI9341_DATA   ((uint32_t)0x60020000)
 
 /* 命令寄存器 / 数据寄存器访问宏（供 LCDConf_FlexColor.c 使用） */
 #define macFSMC_ILI9341_REG      (*(volatile uint16_t *)FSMC_Addr_ILI9341_CMD)
