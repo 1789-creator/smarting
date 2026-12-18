@@ -58,6 +58,15 @@ static volatile uint8_t s_dht_valid;
 /* LCD 当前显示页面：0 = 温湿度/时间，1 = 姓名/班级/学号 */
 static volatile uint8_t s_page;
 
+/* 个人信息页的字体颜色循环表：每次切换到第二屏时换一种颜色 */
+static const int s_info_colors[] =
+{
+    GUI_RED, GUI_GREEN, GUI_BLUE, GUI_YELLOW,
+    GUI_MAGENTA, GUI_CYAN, GUI_ORANGE, GUI_WHITE
+};
+#define INFO_COLOR_COUNT   ((uint8_t)(sizeof(s_info_colors) / sizeof(s_info_colors[0])))
+static uint8_t s_info_color_index;
+
 /* 七色灯任务：等 K1 按下开灯，500ms 循环变色，再按 K1 关灯 */
 static void vLedTask(void *pv)
 {
@@ -162,6 +171,7 @@ static void vDisplayTask(void *pv)
     uint8_t month, day, hour, minute, second;
     uint8_t page;
     uint8_t drawn = 0xFF;
+    int info_color = GUI_WHITE;
 
     GUI_Init();                       /* 初始化 emWin，内部会调用 ILI9341_Init 点亮屏幕 */
     GUI_SetBkColor(GUI_BLACK);
@@ -177,6 +187,13 @@ static void vDisplayTask(void *pv)
             drawn = page;
             GUI_SetBkColor(GUI_BLACK);
             GUI_Clear();
+
+            if (page == 1)
+            {
+                /* 每次切换到个人信息页，换一种字体颜色 */
+                info_color = s_info_colors[s_info_color_index];
+                s_info_color_index = (uint8_t)((s_info_color_index + 1U) % INFO_COLOR_COUNT);
+            }
 
             if (page == 0)
             {
@@ -199,22 +216,19 @@ static void vDisplayTask(void *pv)
             else
             {
                 /* 页面 1：姓名 / 班级 / 学号 */
-                GUI_SetColor(GUI_WHITE);
+                GUI_SetColor(info_color);
                 GUI_SetFont(&GUI_Font16B_1);
                 GUI_DispStringAt("Student Info", 20, 20);
 
                 GUI_SetColor(GUI_GRAY);
                 GUI_DrawHLine(48, 10, 230);
 
-                GUI_SetColor(GUI_YELLOW);
+                GUI_SetColor(info_color);
                 GUI_DispStringAt("Name:", 15, 90);
-                GUI_SetColor(GUI_CYAN);
                 GUI_DispStringAt("Class:", 15, 150);
-                GUI_SetColor(GUI_LIGHTGRAY);
                 GUI_DispStringAt("ID:", 15, 210);
 
                 /* 个人信息内容（修改 DISPLAY_NAME / DISPLAY_CLASS / DISPLAY_ID 宏） */
-                GUI_SetColor(GUI_WHITE);
                 GUI_DispStringAt(DISPLAY_NAME, 15, 115);
                 GUI_DispStringAt(DISPLAY_CLASS, 15, 175);
                 GUI_DispStringAt(DISPLAY_ID, 15, 235);
