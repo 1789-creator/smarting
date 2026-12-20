@@ -1,7 +1,13 @@
 /**
  ******************************************************************************
  * @file    bsp_ili9341_lcd.c
- * @brief   野火 STM32F103 开发板 ILI9341 LCD 驱动（FSMC 模拟 8080 接口）
+ * @brief   野火 指南者/V3 板 ILI9341 LCD 驱动（FSMC 模拟 8080 接口）
+ *
+ * 引脚以《野火_指南者原理图_2020-05-06.pdf》为准：
+ *   FSMC_D0~D15 : PD14,PD15,PD0,PD1,PE7~PE15,PD8,PD9,PD10
+ *   LCD_CS  = PD7 (FSMC_NE1)     LCD_RS/DC = PD11 (FSMC_A16)
+ *   LCD_RD  = PD4 (FSMC_NOE)     LCD_WR    = PD5 (FSMC_NWE)
+ *   LCD_RST = PE1                LCD_BL    = PD12（低电平点亮）
  ******************************************************************************
  */
 #include "bsp_ili9341_lcd.h"
@@ -33,7 +39,7 @@ uint16_t ILI9341_ReadData(void)
     return macFSMC_ILI9341_RAM;
 }
 
-/* 读取 LCD 控制器 ID（0xD3 命令） */
+/* 读取 LCD 控制器 ID（0xD3 命令，调试用） */
 uint16_t ILI9341_ReadID(void)
 {
     uint16_t id;
@@ -42,14 +48,14 @@ uint16_t ILI9341_ReadID(void)
     ILI9341_WriteCmd(0xD3);
     (void)ILI9341_ReadData();       /* dummy */
     (void)ILI9341_ReadData();       /* 0x00 */
-    hi = ILI9341_ReadData();        /* 0x93 或 0x85 */
+    hi = ILI9341_ReadData();        /* 0x93 */
     id = (uint16_t)(hi << 8);
-    id |= ILI9341_ReadData();       /* 0x41 或 0x52 */
+    id |= ILI9341_ReadData();       /* 0x41 */
 
     return id;
 }
 
-/* 初始化 FSMC 相关的 GPIO */
+/* 初始化 FSMC 相关的 GPIO（按原理图） */
 static void ILI9341_GPIO_Config(void)
 {
     GPIO_InitTypeDef gpio;
@@ -117,7 +123,11 @@ static void ILI9341_FSMC_Config(void)
     FSMC_NORSRAMCmd(FSMC_Bank1_NORSRAM1, ENABLE);
 }
 
-/* 向 ILI9341 写入初始化寄存器配置 */
+/*
+ * 向 ILI9341 写入初始化寄存器配置。
+ * 寄存器值与原工程 User\lcd\bsp_ili9341_lcd.c 中指南者/V3 板的配置完全一致，
+ * 这些参数与该板配套的 3.2 寸 ILI9341 屏是匹配的。
+ */
 static void ILI9341_REG_Config(void)
 {
     /* Power control B (CFh) */
@@ -136,8 +146,8 @@ static void ILI9341_REG_Config(void)
     /* Driver timing control A (E8h) */
     ILI9341_WriteCmd(0xE8);
     ILI9341_WriteData(0x85);
-    ILI9341_WriteData(0x01);
-    ILI9341_WriteData(0x79);
+    ILI9341_WriteData(0x10);
+    ILI9341_WriteData(0x78);
 
     /* Power control A (CBh) */
     ILI9341_WriteCmd(0xCB);
@@ -156,41 +166,32 @@ static void ILI9341_REG_Config(void)
     ILI9341_WriteData(0x00);
     ILI9341_WriteData(0x00);
 
-    /* Power control 1 (C0h) */
-    ILI9341_WriteCmd(0xC0);
-    ILI9341_WriteData(0x23);
-
-    /* Power control 2 (C1h) */
-    ILI9341_WriteCmd(0xC1);
-    ILI9341_WriteData(0x10);
-
-    /* VCOM control 1 (C5h) */
-    ILI9341_WriteCmd(0xC5);
-    ILI9341_WriteData(0x3E);
-    ILI9341_WriteData(0x28);
-
-    /* VCOM control 2 (C7h) */
-    ILI9341_WriteCmd(0xC7);
-    ILI9341_WriteData(0x86);
-
-    /* Memory access control (36h) */
-    ILI9341_WriteCmd(0x36);
-    ILI9341_WriteData(0x48);
-
-    /* Pixel format set: 16 bit RGB565 (3Ah) */
-    ILI9341_WriteCmd(0x3A);
-    ILI9341_WriteData(0x55);
-
     /* Frame rate control (B1h) */
     ILI9341_WriteCmd(0xB1);
     ILI9341_WriteData(0x00);
-    ILI9341_WriteData(0x18);
+    ILI9341_WriteData(0x1B);
 
     /* Display function control (B6h) */
     ILI9341_WriteCmd(0xB6);
-    ILI9341_WriteData(0x08);
-    ILI9341_WriteData(0x82);
-    ILI9341_WriteData(0x27);
+    ILI9341_WriteData(0x0A);
+    ILI9341_WriteData(0xA2);
+
+    /* Power control 1 (C0h) */
+    ILI9341_WriteCmd(0xC0);
+    ILI9341_WriteData(0x35);
+
+    /* Power control 2 (C1h) */
+    ILI9341_WriteCmd(0xC1);
+    ILI9341_WriteData(0x11);
+
+    /* VCOM control 1 (C5h) */
+    ILI9341_WriteCmd(0xC5);
+    ILI9341_WriteData(0x45);
+    ILI9341_WriteData(0x45);
+
+    /* VCOM control 2 (C7h) */
+    ILI9341_WriteCmd(0xC7);
+    ILI9341_WriteData(0xA2);
 
     /* 3Gamma function disable (F2h) */
     ILI9341_WriteCmd(0xF2);
@@ -203,38 +204,60 @@ static void ILI9341_REG_Config(void)
     /* Positive gamma correction (E0h) */
     ILI9341_WriteCmd(0xE0);
     ILI9341_WriteData(0x0F);
-    ILI9341_WriteData(0x31);
-    ILI9341_WriteData(0x2B);
-    ILI9341_WriteData(0x0C);
-    ILI9341_WriteData(0x0E);
-    ILI9341_WriteData(0x08);
-    ILI9341_WriteData(0x4E);
-    ILI9341_WriteData(0xF1);
-    ILI9341_WriteData(0x37);
-    ILI9341_WriteData(0x07);
-    ILI9341_WriteData(0x10);
-    ILI9341_WriteData(0x03);
+    ILI9341_WriteData(0x26);
+    ILI9341_WriteData(0x24);
+    ILI9341_WriteData(0x0B);
     ILI9341_WriteData(0x0E);
     ILI9341_WriteData(0x09);
+    ILI9341_WriteData(0x54);
+    ILI9341_WriteData(0xA8);
+    ILI9341_WriteData(0x46);
+    ILI9341_WriteData(0x0C);
+    ILI9341_WriteData(0x17);
+    ILI9341_WriteData(0x09);
+    ILI9341_WriteData(0x0F);
+    ILI9341_WriteData(0x07);
     ILI9341_WriteData(0x00);
 
     /* Negative gamma correction (E1h) */
     ILI9341_WriteCmd(0xE1);
     ILI9341_WriteData(0x00);
-    ILI9341_WriteData(0x0E);
-    ILI9341_WriteData(0x14);
-    ILI9341_WriteData(0x03);
-    ILI9341_WriteData(0x11);
+    ILI9341_WriteData(0x19);
+    ILI9341_WriteData(0x1B);
+    ILI9341_WriteData(0x04);
+    ILI9341_WriteData(0x10);
     ILI9341_WriteData(0x07);
-    ILI9341_WriteData(0x31);
-    ILI9341_WriteData(0xC1);
-    ILI9341_WriteData(0x48);
-    ILI9341_WriteData(0x08);
+    ILI9341_WriteData(0x2A);
+    ILI9341_WriteData(0x47);
+    ILI9341_WriteData(0x39);
+    ILI9341_WriteData(0x03);
+    ILI9341_WriteData(0x06);
+    ILI9341_WriteData(0x06);
+    ILI9341_WriteData(0x30);
+    ILI9341_WriteData(0x38);
     ILI9341_WriteData(0x0F);
-    ILI9341_WriteData(0x0C);
-    ILI9341_WriteData(0x31);
-    ILI9341_WriteData(0x36);
-    ILI9341_WriteData(0x0F);
+
+    /* Memory access control (36h)：竖屏扫描模式 6 (0xC8) */
+    ILI9341_WriteCmd(0x36);
+    ILI9341_WriteData(0xC8);
+
+    /* Column address set (2Ah) */
+    ILI9341_WriteCmd(0x2A);
+    ILI9341_WriteData(0x00);
+    ILI9341_WriteData(0x00);
+    ILI9341_WriteData(0x00);
+    ILI9341_WriteData(0xEF);
+
+    /* Page address set (2Bh) */
+    ILI9341_WriteCmd(0x2B);
+    ILI9341_WriteData(0x00);
+    ILI9341_WriteData(0x00);
+    ILI9341_WriteData(0x01);
+    ILI9341_WriteData(0x3F);
+
+    /* Pixel format set: 16 bit RGB565 (3Ah) */
+    ILI9341_WriteCmd(0x3A);
+    ILI9341_WriteData(0x55);
 
     /* Sleep out (11h) */
     ILI9341_WriteCmd(0x11);
@@ -268,7 +291,7 @@ void ILI9341_GramScan(uint8_t ucOption)
     ILI9341_WriteData((uint16_t)((macILI9341_Default_Max_Heigth - 1) & 0xFF));
 }
 
-/* 初始化 LCD（GPIO、FSMC、复位、寄存器配置、扫描方向） */
+/* 初始化 LCD（GPIO、FSMC、背光、复位、寄存器配置、扫描方向） */
 void ILI9341_Init(void)
 {
     ILI9341_GPIO_Config();
@@ -277,26 +300,14 @@ void ILI9341_Init(void)
     /* 点亮背光（低电平有效） */
     GPIO_ResetBits(GPIOD, GPIO_Pin_12);
 
-    /* 硬件复位 */
+    /* 硬件复位：PE1 拉低再拉高 */
     GPIO_ResetBits(GPIOE, GPIO_Pin_1);
     ILI9341_Delay(0x5FFFF);
     GPIO_SetBits(GPIOE, GPIO_Pin_1);
     ILI9341_Delay(0x5FFFF);
 
-    /* 读取控制器 ID（读不到时默认按 ILI9341 处理） */
-    uint16_t id = ILI9341_ReadID();
-    if (id == LCDID_ILI9341)
-    {
-        lcdid = LCDID_ILI9341;
-    }
-    else if (id == LCDID_ST7789V)
-    {
-        lcdid = LCDID_ST7789V;
-    }
-    else
-    {
-        lcdid = LCDID_ILI9341;
-    }
+    /* 本板配套 3.2 寸屏为 ILI9341（与原工程驱动保持一致） */
+    lcdid = LCDID_ILI9341;
 
     ILI9341_REG_Config();
 

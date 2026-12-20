@@ -297,7 +297,7 @@ void App_Init(void)
     xTaskCreate(vLedTask, "led",   configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
-    xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 8, NULL, 1, NULL);
+    xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 12, NULL, 1, NULL);
 
     BSP_USART_SendString("FreeRTOS: K1=LED K2=beep\r\n");
 }
