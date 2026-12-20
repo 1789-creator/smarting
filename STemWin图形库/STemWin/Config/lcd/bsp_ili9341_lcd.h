@@ -42,6 +42,7 @@
 extern uint16_t lcdid;
 
 void     ILI9341_Init(void);
+void     ILI9341_FillScreen(uint16_t color);
 void     ILI9341_GramScan(uint8_t ucOption);
 uint16_t ILI9341_ReadID(void);
 void     ILI9341_WriteCmd(uint16_t usCmd);

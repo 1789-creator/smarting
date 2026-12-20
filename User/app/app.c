@@ -20,6 +20,7 @@
 #include "bsp_dht11.h"
 #include "bsp_key.h"
 #include "bsp_rtc.h"
+#include "bsp_ili9341_lcd.h"
 
 /* ===== 个人信息（改成你自己的即可） =====
  * 注意：emWin 自带字体只含 ASCII，姓名/班级请先用拼音或英文填写；
@@ -289,6 +290,13 @@ void App_Init(void)
     BSP_USART_Init();
     DHT11_Init();
     BSP_RTC_Init();
+    ILI9341_Init();          /* 先初始化 LCD 并读取控制器 ID（供 emWin 选颜色格式） */
+    ILI9341_FillScreen(0xF800);   /* 上电自检：全屏刷红 */
+    {
+        char lcdmsg[32];
+        sprintf(lcdmsg, "LCD ID: 0x%04X\r\n", lcdid);
+        BSP_USART_SendString(lcdmsg);
+    }
 
     s_k1_sem = xSemaphoreCreateBinary();
     s_k2_sem = xSemaphoreCreateBinary();
