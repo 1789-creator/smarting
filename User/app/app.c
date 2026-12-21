@@ -7,6 +7,7 @@
  *   vBeepTask    优先级 2 —— K2 开关 SOS 蜂鸣器
  *   vDht11Task   优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
  *   vDisplayTask 优先级 1 —— 用 GB2312 点阵字库在 LCD 上显示温湿度、时间与个人信息
+ *   vTouchTask   优先级 1 —— 检测 XPT2046 触摸，触摸屏幕切换页面（等同 K1）
  */
 #include "app.h"
 #include <stdio.h>
@@ -22,6 +23,7 @@
 #include "bsp_rtc.h"
 #include "bsp_ili9341_lcd.h"
 #include "bsp_lcd_text.h"
+#include "bsp_touch.h"
 
 /* ===== 个人信息（改成你自己的即可，支持中文） ===== */
 #define DISPLAY_NAME    "\xE5\xBC\xA0\xE5\x86\x89"
@@ -274,6 +276,35 @@ static void vDisplayTask(void *pv)
     }
 }
 
+/* 触摸任务：检测 XPT2046 的 PENIRQ，消抖后触摸一次切换一页（和 K1 一样） */
+static void vTouchTask(void *pv)
+{
+    uint8_t down_count = 0;
+    uint8_t toggled = 0;
+
+    for (;;)
+    {
+        if (BSP_Touch_IsPressed())
+        {
+            if (down_count < 3U)
+            {
+                down_count++;
+            }
+            if ((down_count >= 3U) && (toggled == 0U))
+            {
+                toggled = 1U;
+                s_page = (uint8_t)(s_page ^ 1U);   /* 触摸屏幕切换页面 */
+            }
+        }
+        else
+        {
+            down_count = 0;   /* 松开后重新允许下一次触发 */
+            toggled = 0;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 /* 初始化外设、创建信号量与任务 */
 void App_Init(void)
 {
@@ -283,6 +314,7 @@ void App_Init(void)
     DHT11_Init();
     BSP_RTC_Init();
     ILI9341_Init();          /* 初始化 LCD 并读取控制器 ID */
+    BSP_Touch_Init();        /* XPT2046 触摸引脚：PD13/PE0/PE2/PE3/PE4 */
     ILI9341_FillScreen(0xF800);   /* 上电自检：全屏刷红 */
     {
         char lcdmsg[32];
@@ -298,6 +330,7 @@ void App_Init(void)
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
     xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
+    xTaskCreate(vTouchTask, "touch", configMINIMAL_STACK_SIZE * 2, NULL, 1, NULL);
 
-    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep\r\n");
+    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page\r\n");
 }

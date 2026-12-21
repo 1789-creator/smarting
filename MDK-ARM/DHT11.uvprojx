@@ -583,6 +583,16 @@
               <FilePath>..\User\bsp\bsp_lcd_text.h</FilePath>
             </File>
             <File>
+              <FileName>bsp_touch.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\bsp\bsp_touch.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_touch.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\bsp\bsp_touch.h</FilePath>
+            </File>
+            <File>
               <FileName>font_ascii_16x16.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\bsp\font_ascii_16x16.c</FilePath>

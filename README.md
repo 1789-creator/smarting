@@ -15,6 +15,7 @@
 | 按键 K2    | PC13 | 高电平按下 |
 | USART1 TX/RX | PA9 / PA10 | 115200 8N1 |
 | LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火指南者 3.2 寸屏，低电平背光；ILI9341 / ST7789V 自动识别 |
+| 触摸屏（XPT2046） | CS=PD13、DCLK=PE0、DIN=PE2、DOUT=PE3、PENIRQ=PE4 | 3.2 寸电阻屏触摸脚（原理图 LCD_TP），触摸任意位置切换 LCD 页面 |
 
 ## 功能（FreeRTOS 任务划分）
 
@@ -24,11 +25,13 @@
 | vBeepTask | 2 | K2 开关 SOS 蜂鸣器 |
 | vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
 | vDisplayTask | 1 | 用 GB2312 点阵字库在 LCD 上显示温湿度、时间日期、姓名/班级/学号（每 200ms 检查刷新） |
+| vTouchTask | 1 | 每 20ms 检测 XPT2046 的 PENIRQ，连续 3 次（约 60ms）为低后切换一页，松开才能再次触发 |
 
 按键 K1/K2 用 EXTI 外部中断 + 二值信号量，中断里 `xSemaphoreGiveFromISR` 通知任务。
 
 > **K1 页面切换**：LCD 有两个页面，每按一次 K1 在「DHT11 温湿度 + 时间日期」和「姓名 / 班级 / 学号」之间切换（K1 原来的七色灯开关功能保留，同一次按键同时生效）。
-> 每次切换到第二屏（个人信息页）时，第二屏的字体颜色会在红 / 绿 / 蓝 / 黄 / 紫 / 青 / 橙 / 白之间自动换一种。
+> **触摸页面切换**：也可直接用手触摸屏幕任意位置，触摸一次同样在两页之间切换（与 K1 并行可用）。
+> 第二屏（个人信息页）文字固定为洋红色（`app.c` 中的 `INFO_PAGE_COLOR` 可改），与第一屏配色区分。
 > 个人信息在 `User/app/app.c` 顶部的 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 三个宏里修改。
 > 已内置 GB2312 16×16 中文点阵字库（7445 个字符）和 ASCII 16×16 点阵字库，页面上直接显示中文。字符串支持 UTF-8 和 GB2312 两种编码，在 Keil 里直接改 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 为中文即可。
 
