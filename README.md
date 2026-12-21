@@ -1,6 +1,6 @@
 # smarting —— STM32F103 FreeRTOS：DHT11 温湿度 + LCD 显示 + K1/K2 按键控制七色灯/蜂鸣器
 
-基于 **FreeRTOS V9.0.0** 的 STM32F103 工程：DHT11 温湿度采集并通过 USART1 串口上报，同时在 LCD 上实时显示温湿度、时间与日期；K1/K2 两个按键分别控制七色 RGB 灯和 SOS 蜂鸣器。
+基于 **FreeRTOS V9.0.0** 的 STM32F103 工程：DHT11 温湿度采集并通过 USART1 串口上报，同时在 LCD 上实时显示温湿度、时间与日期；K1/K2 两个按键分别控制七色 RGB 灯和 SOS 蜂鸣器。第一屏底部已为“步数”预留独立显示行（当前无计步传感器，暂时显示 `--` 占位）。
 
 ## 硬件接线
 
@@ -24,12 +24,13 @@
 | vLedTask | 2 | K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色 |
 | vBeepTask | 2 | K2 开关 SOS 蜂鸣器 |
 | vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
-| vDisplayTask | 1 | 先铺 240×320 壁纸，再用 GB2312 点阵字库叠加显示温湿度、时间日期、姓名/班级/学号（每 200ms 检查刷新） |
+| vTimeSyncTask | 1 | 解析 USART1 收到的 `TIME=YYYY-MM-DD HH:MM:SS` 校时命令并更新 RTC（每 20ms 检查一次环形缓冲区） |
+| vDisplayTask | 1 | 先铺 240×320 壁纸，再用 GB2312 点阵字库叠加显示温湿度、时间日期、步数占位符、姓名/班级/学号（每 200ms 检查刷新） |
 | vTouchTask | 1 | 每 20ms 检测 XPT2046 的 PENIRQ，连续 3 次（约 60ms）为低后切换一页，松开才能再次触发 |
 
 按键 K1/K2 用 EXTI 外部中断 + 二值信号量，中断里 `xSemaphoreGiveFromISR` 通知任务。
 
-> **K1 页面切换**：LCD 有两个页面，每按一次 K1 在「DHT11 温湿度 + 时间日期」和「姓名 / 班级 / 学号」之间切换（K1 原来的七色灯开关功能保留，同一次按键同时生效）。
+> **K1 页面切换**：LCD 有两个页面，每按一次 K1 在「DHT11 温湿度 + 时间日期 + 步数」和「姓名 / 班级 / 学号」之间切换（K1 原来的七色灯开关功能保留，同一次按键同时生效）。
 > **触摸页面切换**：也可直接用手触摸屏幕任意位置，触摸一次同样在两页之间切换（与 K1 并行可用）。
 > 第二屏（个人信息页）文字固定为洋红色（`app.c` 中的 `INFO_PAGE_COLOR` 可改），与第一屏配色区分。
 > 个人信息在 `User/app/app.c` 顶部的 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 三个宏里修改。
@@ -55,15 +56,37 @@
 │   └── DHT11.uvprojx Keil 工程
 ├── Tools\
 │   ├── gen_font.py     点阵字库生成脚本
-│   └── gen_wallpaper.py 壁纸/布局背景生成脚本
+│   ├── gen_wallpaper.py 壁纸/布局背景生成脚本
+│   ├── sync_pc_time.ps1 电脑本地时间 → 串口校时脚本（自动找 CH340 串口）
+│   └── sync_pc_time.cmd 双击运行上面的校时脚本
 └── keilkill.bat     清理编译产物的脚本
 ```
 
 ## 编译
 
 1. 用 Keil µVision5 打开 `MDK-ARM\DHT11.uvprojx`；
-2. 按 F7 编译，生成 `Output\DHT14.hex`（工程 OutputName 已改为 DHT14）；
+2. 按 F7 编译，生成 `Output\DHT15.hex`（工程 OutputName 为 DHT15）；
 3. 用 J-Link 下载（F8）或 FlyMcu 串口 ISP 烧录。
+
+## 时间同步（与电脑本地时间一致）
+
+1. 编译时，`bsp_rtc.c` 用 `__DATE__` / `__TIME__` 记录 Keil 所在电脑的本地时间；新固件首次上电会把 RTC 初始化为这个时间。
+2. 板子通过 USB 线（CH340，USART1，115200 8N1）连到电脑后，在工程目录运行一次：
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\Tools\sync_pc_time.ps1
+   ```
+
+   也可以直接双击 `Tools\sync_pc_time.cmd`。脚本会自动找到 CH340 串口，把电脑当前本地时间用下面的命令发给单片机，并每 20 秒重新校准一次（按 Ctrl+C 退出）：
+
+   ```
+   TIME=2026-12-21 09:30:00\n
+   ```
+
+3. 固件收到合法时间后回 `TIME OK: YYYY-MM-DD HH:MM:SS\r\n`，随后第一屏时间/日期立即刷新；也可发送 `TIME?` 查询 RTC 当前时间。RTC 本身会继续走时，电脑脚本退出后不会停表。
+4. 如果串口不是 CH340 或自动识别失败，可手动指定端口：`...\sync_pc_time.ps1 -Port COM3`；只同步一次可加 `-Once`。
+
+> 第一屏步数：当前固件只有显示位置和 `--` 占位符，还没有计步采集。指南者开发板本身没有加速度计；确认外接传感器型号/接线后再接入计步算法。
 
 ## 说明
 
@@ -74,6 +97,7 @@
 - GB2312 16 点阵字库（约 253KB）和两页 240×320 的 256 色壁纸（各约 77KB）都放在内部 Flash 只读数据中：RO 数据约 418KB，总 Flash 占用约 442KB < 512KB；
 - 壁纸（用户提供的两张 Q 版人物图）、暗色渐变、圆角标题条/卡片、装饰线均已烘焙进 `wallpaper_data.c` 的 8 位索引图；`Tools/gen_wallpaper.py` 可重新生成；
 - 上电后显示两页壁纸界面，并向 USART1 打印 `LCD ID: 0x9341` 或 `0x8552`，便于确认屏幕控制器；
-- 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI），首次上电从 2026-01-01 00:00:00 开始计数，由 `bsp_rtc.c` 换算为日期时间；
+- 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI）；`BSP_RTC_Init` 优先用编译时间初始化，之后由 `Tools/sync_pc_time.ps1` 通过 USART1 与电脑本地时间对齐；
+- USART1 接收使用 RXNE 中断 + 128 字节环形缓冲区，发送整帧时关中断避免与 DHT11 上报交叉；步数占位符位于第一屏底部卡片第三行（`app.c` 中 `STEP_PLACEHOLDER`）；
 
 > 原理图主控为 STM32F103VET6（野火指南者，512KB Flash / 64KB RAM）；工程器件仍选 STM32F103ZE（同高密度、同 Flash/RAM，代码兼容）。

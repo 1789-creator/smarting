@@ -6,6 +6,7 @@
  *   vLedTask     优先级 2 —— K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色
  *   vBeepTask    优先级 2 —— K2 开关 SOS 蜂鸣器
  *   vDht11Task   优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
+ *   vTimeSyncTask优先级 1 —— 解析串口校时命令，把 RTC 同步为电脑本地时间
  *   vDisplayTask 优先级 1 —— 用 GB2312 点阵字库在 LCD 上显示温湿度、时间与个人信息
  *   vTouchTask   优先级 1 —— 检测 XPT2046 触摸，触摸屏幕切换页面（等同 K1）
  */
@@ -58,8 +59,11 @@ static volatile int16_t s_temp10;
 static volatile int16_t s_humi10;
 static volatile uint8_t s_dht_valid;
 
-/* LCD 当前显示页面：0 = 温湿度/时间，1 = 姓名/班级/学号 */
+/* LCD 当前显示页面：0 = 温湿度/时间/步数，1 = 姓名/班级/学号 */
 static volatile uint8_t s_page;
+
+/* 第一屏步数暂未接入采集硬件，先预留显示位置并显示占位符 */
+#define STEP_PLACEHOLDER  "--"
 
 /* 第二屏（个人信息页）固定文字颜色：洋红色，与第一屏的配色区分开 */
 #define INFO_PAGE_COLOR   LCD_COL_MAGENTA
@@ -163,8 +167,118 @@ static void vDht11Task(void *pv)
     }
 }
 
+/* 串口校时任务：电脑发送 "TIME=YYYY-MM-DD HH:MM:SS\n"（本地时间）后更新 RTC */
+static uint8_t TimeSync_Parse2(const char *p, uint8_t *out)
+{
+    if ((p[0] < '0') || (p[0] > '9') || (p[1] < '0') || (p[1] > '9'))
+    {
+        return 0U;
+    }
+    *out = (uint8_t)(((p[0] - '0') * 10) + (p[1] - '0'));
+    return 1U;
+}
+
+static void TimeSync_HandleLine(const char *line)
+{
+    char msg[64];
+    uint16_t year;
+    uint8_t month, day, hour, minute, second;
+    uint8_t tail;
+
+    if (strcmp(line, "TIME?") == 0)
+    {
+        BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
+        sprintf(msg, "TIME: %04d-%02d-%02d %02d:%02d:%02d\r\n",
+                (int)year, (int)month, (int)day, (int)hour, (int)minute, (int)second);
+        BSP_USART_SendString(msg);
+        return;
+    }
+
+    if (strncmp(line, "TIME=", 5U) != 0)
+    {
+        return;   /* 其他串口文本忽略，不影响 DHT11 上报 */
+    }
+
+    /* 固定格式：TIME=2026-12-21 09:30:00，共 24 个字符 */
+    if (strlen(line) != 24U)
+    {
+        BSP_USART_SendString("TIME ERR\r\n");
+        return;
+    }
+
+    tail = (uint8_t)(
+        TimeSync_Parse2(&line[10], &month) &&
+        TimeSync_Parse2(&line[13], &day) &&
+        TimeSync_Parse2(&line[16], &hour) &&
+        TimeSync_Parse2(&line[19], &minute) &&
+        TimeSync_Parse2(&line[22], &second));
+
+    if ((line[9] != '-') || (line[12] != '-') || (line[15] != ' ') ||
+        (line[18] != ':') || (line[21] != ':') || (tail == 0U))
+    {
+        BSP_USART_SendString("TIME ERR\r\n");
+        return;
+    }
+
+    if ((line[5] < '0') || (line[5] > '9') || (line[6] < '0') || (line[6] > '9') ||
+        (line[7] < '0') || (line[7] > '9') || (line[8] < '0') || (line[8] > '9'))
+    {
+        BSP_USART_SendString("TIME ERR\r\n");
+        return;
+    }
+    year = (uint16_t)(((line[5] - '0') * 1000) + ((line[6] - '0') * 100) +
+                      ((line[7] - '0') * 10) + (line[8] - '0'));
+
+    if (BSP_RTC_SetDateTime(year, month, day, hour, minute, second) == 0U)
+    {
+        BSP_USART_SendString("TIME ERR\r\n");
+        return;
+    }
+
+    BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
+    sprintf(msg, "TIME OK: %04d-%02d-%02d %02d:%02d:%02d\r\n",
+            (int)year, (int)month, (int)day, (int)hour, (int)minute, (int)second);
+    BSP_USART_SendString(msg);
+}
+
+static void vTimeSyncTask(void *pv)
+{
+    char line[40];
+    uint8_t len = 0U;
+    int ch;
+
+    for (;;)
+    {
+        while ((ch = BSP_USART_ReadByte()) >= 0)
+        {
+            if (ch == '\r')
+            {
+                continue;
+            }
+            if (ch == '\n')
+            {
+                line[len] = '\0';
+                if (len != 0U)
+                {
+                    TimeSync_HandleLine(line);
+                }
+                len = 0U;
+            }
+            else if (len < (uint8_t)(sizeof(line) - 1U))
+            {
+                line[len++] = (char)ch;
+            }
+            else
+            {
+                len = 0U;   /* 收到超长垃圾数据：丢弃这一行 */
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 /* 显示任务：直接用点阵字库绘制（不依赖 emWin）
- *   页面 0：DHT11 温湿度 + 时间/日期
+ *   页面 0：DHT11 温湿度 + 时间/日期 + 步数（暂为占位符）
  *   页面 1：姓名 / 班级 / 学号
  * 每按一次 K1 在两个页面之间切换。 */
 static void vDisplayTask(void *pv)
@@ -204,8 +318,12 @@ static void vDisplayTask(void *pv)
                 LCD_Text_DispString(26, 202, "\xE6\xB8\xA9\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_YELLOW, WP_CARD_BG1);
                 LCD_Text_DispString(142, 202, "\xE6\xB9\xBF\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_GREEN, WP_CARD_BG1);
 
-                LCD_Text_DispString(16, 268, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
-                LCD_Text_DispString(16, 288, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
+                LCD_Text_DispString(16, 257, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
+                LCD_Text_DispString(16, 275, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
+
+                /* 步数显示区（当前无计步传感器，先显示占位符） */
+                LCD_Text_DispString(16, 293, "\xE6\xAD\xA5\xE6\x95\xB0\xEF\xBC\x9A", LCD_COL_YELLOW, WP_TIME_BG1);
+                LCD_Text_DispString(64, 293, STEP_PLACEHOLDER, LCD_COL_GREEN, WP_TIME_BG1);
             }
             else
             {
@@ -225,7 +343,7 @@ static void vDisplayTask(void *pv)
             }
         }
 
-        /* 页面 0 才需要刷新温湿度与时间 */
+        /* 页面 0 才需要刷新温湿度与时间/日期（步数占位符在切页时已画好） */
         if (page == 0)
         {
             if (s_dht_valid)
@@ -240,8 +358,8 @@ static void vDisplayTask(void *pv)
             if (strcmp(buf, prev_t) != 0)
             {
                 strcpy(prev_t, buf);
-                LCD_Text_FillRect(26, 228, 62, 16, WP_CARD_BG1);
-                LCD_Text_DispString(26, 228, buf, LCD_COL_ORANGE, WP_CARD_BG1);
+                LCD_Text_FillRect(26, 224, 62, 16, WP_CARD_BG1);
+                LCD_Text_DispString(26, 224, buf, LCD_COL_ORANGE, WP_CARD_BG1);
             }
 
             if (s_dht_valid)
@@ -256,8 +374,8 @@ static void vDisplayTask(void *pv)
             if (strcmp(buf, prev_h) != 0)
             {
                 strcpy(prev_h, buf);
-                LCD_Text_FillRect(142, 228, 62, 16, WP_CARD_BG1);
-                LCD_Text_DispString(142, 228, buf, LCD_COL_GREEN, WP_CARD_BG1);
+                LCD_Text_FillRect(142, 224, 62, 16, WP_CARD_BG1);
+                LCD_Text_DispString(142, 224, buf, LCD_COL_GREEN, WP_CARD_BG1);
             }
 
             BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
@@ -265,16 +383,16 @@ static void vDisplayTask(void *pv)
             if (strcmp(buf, prev_tm) != 0)
             {
                 strcpy(prev_tm, buf);
-                LCD_Text_FillRect(64, 268, 84, 16, WP_TIME_BG1);
-                LCD_Text_DispString(64, 268, buf, LCD_COL_WHITE, WP_TIME_BG1);
+                LCD_Text_FillRect(64, 257, 84, 16, WP_TIME_BG1);
+                LCD_Text_DispString(64, 257, buf, LCD_COL_WHITE, WP_TIME_BG1);
             }
 
             sprintf(buf, "%04d-%02d-%02d", year, month, day);
             if (strcmp(buf, prev_dt) != 0)
             {
                 strcpy(prev_dt, buf);
-                LCD_Text_FillRect(64, 288, 104, 16, WP_TIME_BG1);
-                LCD_Text_DispString(64, 288, buf, LCD_COL_GRAY, WP_TIME_BG1);
+                LCD_Text_FillRect(64, 275, 104, 16, WP_TIME_BG1);
+                LCD_Text_DispString(64, 275, buf, LCD_COL_GRAY, WP_TIME_BG1);
             }
         }
 
@@ -334,8 +452,9 @@ void App_Init(void)
     xTaskCreate(vLedTask, "led",   configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
+    xTaskCreate(vTimeSyncTask, "time", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
     xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
     xTaskCreate(vTouchTask, "touch", configMINIMAL_STACK_SIZE * 2, NULL, 1, NULL);
 
-    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page\r\n");
+    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page TimeSync=UART\r\n");
 }

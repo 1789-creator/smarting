@@ -10,5 +10,7 @@
 void BSP_RTC_Init(void);
 void BSP_RTC_GetDateTime(uint16_t *year, uint8_t *month, uint8_t *day,
                          uint8_t *hour, uint8_t *minute, uint8_t *second);
+uint8_t BSP_RTC_SetDateTime(uint16_t year, uint8_t month, uint8_t day,
+                            uint8_t hour, uint8_t minute, uint8_t second);
 
 #endif /* __BSP_RTC_H */
