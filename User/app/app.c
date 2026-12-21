@@ -305,7 +305,7 @@ static void vTimeSyncTask(void *pv)
     }
 }
 
-/* 计步任务：MPU6050 每 20ms 采样一次（50Hz），计步结果由显示任务读取。
+/* 计步任务：MPU6050 每 20ms 采样一次（50Hz），晃一下单片机计一步，停稳后才能计下一步。
  * 传感器未连接/读取失败时每 1s 重试，屏幕步数显示 "--"；恢复后自动继续计步。 */
 #define STEP_SAMPLE_MS   20U
 #define STEP_FAIL_LIMIT  20U

@@ -1,12 +1,13 @@
 /**
  * @file    bsp_pedometer.c
- * @brief   MPU6050 加速度计步：加速度模长高通 → 迟滞阈值 → 峰值计步
+ * @brief   MPU6050 晃动计步：晃动一次记一步，静止后才允许下一次
  *
  * 算法（50Hz 采样，MPU6050 ±4g，8192 LSB/g）：
  *   1. mag = sqrt(ax^2 + ay^2 + az^2)，与安装方向无关，静止时约为 1g；
  *   2. 用一阶低通（alpha=1/64）估计重力基线，dyn = mag - gravity；
- *   3. dyn 回落到 LOWER 以下后重新“上膛”，dyn 再次超过 UPPER 且
- *      距离上一步 >= 250ms 时步数 +1；阈值带迟滞，避免一次步伐反复计数；
+ *   3. 准备好后 dyn 超过 SHAKE 阈值就记一步，并立即锁定计数；
+ *      必须连续静止 REST_MS（600ms）后才重新允许下一次晃动；
+ *      因此一次晃动过程中的多个加速度峰只会计为一步；
  *   4. 步数保存在 RTC 备份寄存器 BKP_DR4/DR5 中，复位/重新上电
  *      （VBAT 有纽扣电池供电时）不会丢失；
  *   5. 自动按天统计：每次采样检查 RTC 日期，跨过零点后步数自动清零，
@@ -17,10 +18,10 @@
 #include "bsp_pedometer.h"
 
 /* dyn 单位是加速度原始码值：8192 = 1g */
-#define PEDOMETER_UPPER_RAW      1100L   /* 约 0.134g：触发一步的最小动态峰值 */
-#define PEDOMETER_LOWER_RAW      300L    /* 约 0.037g：低于此值后重新允许触发 */
+#define PEDOMETER_SHAKE_RAW      1300L   /* 约 0.159g：晃动触发阈值（可按手感调高/调低） */
+#define PEDOMETER_REST_RAW       500L    /* 约 0.061g：动态分量在此范围内视为静止 */
+#define PEDOMETER_REST_MS        600UL   /* 连续静止 600ms 才允许下一次晃动计步 */
 #define PEDOMETER_GRAVITY_SHIFT  6U      /* 重力基线低通 alpha = 1/(1<<6) = 1/64 */
-#define PEDOMETER_MIN_INTERVAL   250UL   /* 最大步频 4 步/秒，防抖 */
 #define PEDOMETER_GAP_RESET_MS   200UL   /* 采样中断超过 200ms，重置滤波器 */
 
 /* 备份域寄存器：DR1~DR3 已被 RTC 使用 */
@@ -34,11 +35,12 @@
 static volatile uint32_t s_steps = 0UL;
 static int32_t  s_gravity = 0L;
 static uint32_t s_last_sample_ms = 0UL;
-static uint32_t s_last_step_ms = 0UL;
+static uint32_t s_rest_start_ms = 0UL;
 static uint32_t s_last_day_check_ms = 0UL;
 static uint16_t s_day_index = 0U;
 static uint8_t  s_has_sample = 0U;
-static uint8_t  s_armed = 0U;
+static uint8_t  s_armed = 0U;      /* 1=已准备好，晃动超阈值就记一步 */
+static uint8_t  s_resting = 0U;    /* 1=当前加速度处于静止范围内 */
 
 /* 整数开方（floor），避免在 Cortex-M3 上引入浮点运算 sqrtf */
 static uint32_t Pedometer_Isqrt(uint32_t n)
@@ -116,10 +118,11 @@ void BSP_Pedometer_Init(void)
 
     s_gravity = 0L;
     s_last_sample_ms = 0UL;
-    s_last_step_ms = 0UL;
+    s_rest_start_ms = 0UL;
     s_last_day_check_ms = 0UL;
     s_has_sample = 0U;
     s_armed = 0U;
+    s_resting = 0U;
 }
 
 /* 每个采样点调用一次（now_ms 来自 FreeRTOS tick，单位 ms），返回最新步数 */
@@ -143,8 +146,8 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
         {
             s_day_index = today;
             s_steps = 0UL;
-            s_last_step_ms = now_ms;
-            s_armed = 1U;
+            s_armed = 0U;
+            s_resting = 0U;
             Pedometer_SaveSteps();
         }
     }
@@ -163,9 +166,10 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
         /* 第一帧或采样中断过久：用当前模长重新估计重力，不计数 */
         s_gravity = (int32_t)mag;
         s_last_sample_ms = now_ms;
-        s_last_step_ms = now_ms;
+        s_rest_start_ms = now_ms;
         s_has_sample = 1U;
-        s_armed = 1U;
+        s_armed = 0U;
+        s_resting = 1U;   /* 从现在开始连续静止 600ms 后进入可触发状态 */
         return s_steps;
     }
 
@@ -175,19 +179,29 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
 
     dyn = (int32_t)mag - gravity;
 
-    if (dyn < PEDOMETER_LOWER_RAW)
+    if ((dyn > -PEDOMETER_REST_RAW) && (dyn < PEDOMETER_REST_RAW))
     {
-        s_armed = 1U;   /* 回到波谷，允许计下一步 */
-    }
-    else if ((s_armed != 0U) && (dyn > PEDOMETER_UPPER_RAW))
-    {
-        if ((now_ms - s_last_step_ms) >= PEDOMETER_MIN_INTERVAL)
+        if (s_resting == 0U)
         {
-            s_steps++;
-            s_last_step_ms = now_ms;
-            s_armed = 0U;   /* 必须回落到 LOWER 以下后才可再次触发 */
-            Pedometer_SaveSteps();
+            s_resting = 1U;
+            s_rest_start_ms = now_ms;
         }
+        else if ((s_armed == 0U) && ((now_ms - s_rest_start_ms) >= PEDOMETER_REST_MS))
+        {
+            s_armed = 1U;   /* 已连续静止 600ms：允许下一次晃动计一步 */
+        }
+    }
+    else
+    {
+        s_resting = 0U;   /* 还在晃动（或刚受到冲击），重新开始计静止时间 */
+    }
+
+    if ((s_armed != 0U) && (dyn > PEDOMETER_SHAKE_RAW))
+    {
+        s_steps++;
+        s_armed = 0U;     /* 一次晃动只记一步，等待恢复静止后再允许下一次 */
+        s_resting = 0U;
+        Pedometer_SaveSteps();
     }
 
     s_last_sample_ms = now_ms;
@@ -209,8 +223,8 @@ void BSP_Pedometer_Reset(void)
     __disable_irq();
     s_steps = 0UL;
     s_day_index = Pedometer_CurrentDay();
-    s_last_step_ms = s_last_sample_ms;
-    s_armed = 1U;
+    s_armed = 0U;
+    s_resting = 0U;
     Pedometer_SaveSteps();
     __set_PRIMASK(primask);
 }
