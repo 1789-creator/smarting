@@ -2,12 +2,13 @@
  * @file    bsp_mpu6050.c
  * @brief   MPU6050 六轴传感器加速度计驱动（软件 I2C，不使用 STM32 硬件 I2C 外设）
  *
- * 接线（与工程约定的 I2C1 引脚一致）：
+ * 默认接线（与工程约定的 I2C1 引脚一致）：
  *   VCC -> 3.3V
  *   GND -> GND
  *   SCL -> PB6
  *   SDA -> PB7
- * 如果 SCL/SDA 接反，初始化时会自动交换 PB6/PB7 的角色再探测一次。
+ * 备选接线：SCL -> PB12、SDA -> PB13（JP3/I2S/SPI2 排针，需空出这些引脚）。
+ * 初始化会依次尝试 PB6/PB7、PB12/PB13，并自动交换每组内的 SCL/SDA。
  * 模块 AD0=0 时 7 位地址为 0x68；驱动也会自动探测 AD0=1 的 0x69。
  * PB6/PB7 上已有 AT24C02 的 4.7k 上拉电阻，MPU6050 与 EEPROM 共用总线。
  *
@@ -19,6 +20,8 @@
 #define MPU6050_I2C_PORT    GPIOB
 #define MPU6050_SCL_PIN     GPIO_Pin_6   /* 默认 SCL=PB6 */
 #define MPU6050_SDA_PIN     GPIO_Pin_7   /* 默认 SDA=PB7 */
+#define MPU6050_ALT_SCL_PIN GPIO_Pin_12  /* 备选 SCL=PB12 */
+#define MPU6050_ALT_SDA_PIN GPIO_Pin_13  /* 备选 SDA=PB13 */
 #define MPU6050_GPIO_RCC    RCC_APB2Periph_GPIOB
 
 #define MPU6050_SCL_HIGH()  GPIO_SetBits(MPU6050_I2C_PORT, s_mpu6050_scl_pin)
@@ -45,6 +48,9 @@ static uint8_t s_mpu6050_addr = 0U;
 static uint8_t s_mpu6050_id = 0U;
 static uint16_t s_mpu6050_scl_pin = MPU6050_SCL_PIN;
 static uint16_t s_mpu6050_sda_pin = MPU6050_SDA_PIN;
+
+static const uint16_t s_mpu6050_scl_pairs[2] = {MPU6050_SCL_PIN, MPU6050_ALT_SCL_PIN};
+static const uint16_t s_mpu6050_sda_pairs[2] = {MPU6050_SDA_PIN, MPU6050_ALT_SDA_PIN};
 
 /* 软件 I2C 半周期延时：约 7~8us，SCL 约 60kHz，杜邦线较长时也更稳定 */
 static void MPU6050_I2C_Delay(void)
@@ -282,37 +288,58 @@ static void MPU6050_StartupDelay(void)
 uint8_t MPU6050_Init(void)
 {
     GPIO_InitTypeDef gpio;
+    uint8_t pair;
+    uint8_t swapped;
 
     s_mpu6050_addr = 0U;
     s_mpu6050_id = 0U;
-    s_mpu6050_scl_pin = MPU6050_SCL_PIN;
-    s_mpu6050_sda_pin = MPU6050_SDA_PIN;
 
     RCC_APB2PeriphClockCmd(MPU6050_GPIO_RCC, ENABLE);
 
-    /* 先把引脚置高（开漏释放），再切为开漏输出 */
-    GPIO_SetBits(MPU6050_I2C_PORT, MPU6050_SCL_PIN | MPU6050_SDA_PIN);
-    gpio.GPIO_Pin = MPU6050_SCL_PIN | MPU6050_SDA_PIN;
-    gpio.GPIO_Mode = GPIO_Mode_Out_OD;
-    gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(MPU6050_I2C_PORT, &gpio);
-    MPU6050_I2C_Delay();
-    MPU6050_I2C_BusRecover();
-
-    if (MPU6050_ProbeAddresses() == 0U)
+    for (pair = 0U; pair < 2U; pair++)
     {
-        /* 兼容 SCL/SDA 与 PB6/PB7 接反的情况：交换两个引脚角色后再试 */
-        s_mpu6050_scl_pin = MPU6050_SDA_PIN;
-        s_mpu6050_sda_pin = MPU6050_SCL_PIN;
-        MPU6050_I2C_Delay();
-        MPU6050_I2C_BusRecover();
-        if (MPU6050_ProbeAddresses() == 0U)
+        for (swapped = 0U; swapped < 2U; swapped++)
         {
-            /* 两次都没找到：恢复默认角色，方便后续用正常 SCL/SDA 方向扫描总线 */
-            s_mpu6050_scl_pin = MPU6050_SCL_PIN;
-            s_mpu6050_sda_pin = MPU6050_SDA_PIN;
-            return 0U;
+            if (swapped == 0U)
+            {
+                s_mpu6050_scl_pin = s_mpu6050_scl_pairs[pair];
+                s_mpu6050_sda_pin = s_mpu6050_sda_pairs[pair];
+            }
+            else
+            {
+                s_mpu6050_scl_pin = s_mpu6050_sda_pairs[pair];
+                s_mpu6050_sda_pin = s_mpu6050_scl_pairs[pair];
+            }
+
+            /* 先把引脚置高（开漏释放），再切为开漏输出 */
+            GPIO_SetBits(MPU6050_I2C_PORT, s_mpu6050_scl_pin | s_mpu6050_sda_pin);
+            gpio.GPIO_Pin = s_mpu6050_scl_pin | s_mpu6050_sda_pin;
+            gpio.GPIO_Mode = GPIO_Mode_Out_OD;
+            gpio.GPIO_Speed = GPIO_Speed_50MHz;
+            GPIO_Init(MPU6050_I2C_PORT, &gpio);
+            MPU6050_I2C_Delay();
+            MPU6050_I2C_BusRecover();
+
+            s_mpu6050_addr = 0U;
+            s_mpu6050_id = 0U;
+            if (MPU6050_ProbeAddresses() != 0U)
+            {
+                break;
+            }
         }
+        if (s_mpu6050_addr != 0U)
+        {
+            break;
+        }
+    }
+
+    if (s_mpu6050_addr == 0U)
+    {
+        /* 所有候选引脚都没找到：恢复默认引脚角色，供后续诊断扫描使用 */
+        s_mpu6050_scl_pin = MPU6050_SCL_PIN;
+        s_mpu6050_sda_pin = MPU6050_SDA_PIN;
+        MPU6050_I2C_BusRecover();
+        return 0U;
     }
 
     /* 退出睡眠，选择 PLL(X axis gyro) 作为时钟源 */

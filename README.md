@@ -14,7 +14,7 @@
 | 按键 K1    | PA0 | 高电平按下（外部下拉） |
 | 按键 K2    | PC13 | 高电平按下 |
 | USART1 TX/RX | PA9 / PA10 | 115200 8N1 |
-| MPU6050（外接） | SCL=PB6、SDA=PB7、VCC=3.3V、GND=GND | 软件 I2C，与板载 AT24C02（PB6/PB7）共用总线和 4.7k 上拉；AD0=0 地址 0x68（自动兼容 0x69）；若 SCL/SDA 接反会自动交换 PB6/PB7 再探测 |
+| MPU6050（外接） | 首选 SCL=PB6、SDA=PB7；备选 SCL=PB12、SDA=PB13；VCC=3.3V、GND=GND | 软件 I2C；固件依次自动尝试两组引脚，并自动交换组内 SCL/SDA。首选脚与板载 AT24C02 共用 4.7k 上拉；AD0=0 地址 0x68（自动兼容 0x69） |
 | LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火指南者 3.2 寸屏，低电平背光；ILI9341 / ST7789V 自动识别 |
 | 触摸屏（XPT2046） | CS=PD13、DCLK=PE0、DIN=PE2、DOUT=PE3、PENIRQ=PE4 | 3.2 寸电阻屏触摸脚（原理图 LCD_TP），触摸任意位置切换 LCD 页面 |
 
@@ -92,7 +92,7 @@
 
 ## 计步（外接 MPU6050，晃动计步）
 
-1. 按上表接线：MPU6050 的 **SCL→PB6、SDA→PB7、VCC→3.3V、GND→GND**。AD0 悬空/接地为 0x68，接高电平为 0x69，驱动会自动探测；SCL/SDA 接反时会自动交换 PB6/PB7 再试。
+1. 按上表接线：MPU6050 首选 **SCL→PB6、SDA→PB7、VCC→3.3V、GND→GND**；如果仍无应答，可改接备选 **SCL→PB12、SDA→PB13**（JP3 排针的 B12/B13）。AD0 悬空/接地为 0x68，接高电平为 0x69；驱动会依次尝试 PB6/PB7、PB12/PB13，并自动交换每组内 SCL/SDA。
 2. 上电后 `vStepTask` 初始化 MPU6050（±4g、DLPF 约 44Hz、内部 100Hz），串口打印 `MPU6050 OK: ID=0x68, steps=N`；未找到模块时打印 `MPU6050 no ACK (PB6=1 PB7=1)`（显示两条 I2C 线的实际电平），并继续打印 `I2C scan: ...` 列出总线上有应答的 7 位地址（板载 EEPROM 是 `50`；扫到 `50` 说明 PB6/PB7 的软件 I2C 正常）；能应答但配置失败时打印 `MPU6050 config failed (ID=0x..)`；屏幕步数显示 `--`，并每 1 秒重试。软件 I2C 约 60kHz，兼容 SCL/SDA 接反、任何有 ACK 的兼容芯片 ID。
 3. 计步算法在 `bsp_pedometer.c`：每 20ms 分别用一阶低通估计三轴重力分量 `gx/gy/gz`，再求线性加速度向量幅值 `sqrt((ax-gx)²+(ay-gy)²+(az-gz)²)`，无论上下、左右还是前后方向晃动都能检测 → 幅值超过 `PEDOMETER_SHAKE_RAW`（约 0.122g）记一步并立即锁定；之后幅值必须连续 600ms 保持在 `PEDOMETER_REST_RAW`（约 0.049g）以内才解锁下一次。**晃一下只记一步**，一次晃动中的多个加速度峰不会重复计数。阈值可按手感调整。
 4. 上电后自动开始统计，不需要按任何键，也不需要用串口发送 START 命令。稳定静止约 0.6 秒后即可晃一下计数；每晃一次、停稳后再晃下一次，每次加 1。算法每秒检查一次 RTC 日期：到 00:00 自动把步数从 0 重新统计，当天内复位/重新上电会从备份寄存器继续累计；首次烧录本版本时旧步数记录会一次性重置。
