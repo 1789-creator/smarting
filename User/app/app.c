@@ -24,8 +24,8 @@
 #include "bsp_lcd_text.h"
 
 /* ===== 个人信息（改成你自己的即可，支持中文） ===== */
-#define DISPLAY_NAME    "Zhang Ran"
-#define DISPLAY_CLASS   "Class 2"
+#define DISPLAY_NAME    "\xE5\xBC\xA0\xE5\x86\x89"
+#define DISPLAY_CLASS   "\x32\x34\xE5\xBA\x94\xE7\x94\xA8\xE7\x89\xA9\xE7\x90\x86\x32\xE7\x8F\xAD"
 #define DISPLAY_ID      "249051191072"
 
 /* SOS 节奏表长度 */
@@ -58,14 +58,8 @@ static volatile uint8_t s_dht_valid;
 /* LCD 当前显示页面：0 = 温湿度/时间，1 = 姓名/班级/学号 */
 static volatile uint8_t s_page;
 
-/* 个人信息页的字体颜色循环表：每次切换到第二屏时换一种颜色 */
-static const uint16_t s_info_colors[] =
-{
-    LCD_COL_RED, LCD_COL_GREEN, LCD_COL_BLUE, LCD_COL_YELLOW,
-    LCD_COL_MAGENTA, LCD_COL_CYAN, LCD_COL_ORANGE, LCD_COL_WHITE
-};
-#define INFO_COLOR_COUNT   ((uint8_t)(sizeof(s_info_colors) / sizeof(s_info_colors[0])))
-static uint8_t s_info_color_index;
+/* 第二屏（个人信息页）固定文字颜色：洋红色，与第一屏的配色区分开 */
+#define INFO_PAGE_COLOR   LCD_COL_MAGENTA
 
 /* 七色灯任务：等 K1 按下开灯，500ms 循环变色，再按 K1 关灯 */
 static void vLedTask(void *pv)
@@ -205,9 +199,8 @@ static void vDisplayTask(void *pv)
             }
             else
             {
-                /* 页面 1：姓名 / 班级 / 学号，每次进入换一种颜色 */
-                info_color = s_info_colors[s_info_color_index];
-                s_info_color_index = (uint8_t)((s_info_color_index + 1U) % INFO_COLOR_COUNT);
+                /* 页面 1：姓名 / 班级 / 学号，固定用洋红色（与第一屏不同） */
+                info_color = INFO_PAGE_COLOR;
 
                 LCD_Text_DispString(88, 20, "\xE5\xAD\xA6\xE7\x94\x9F\xE4\xBF\xA1\xE6\x81\xAF", info_color, LCD_COL_BLACK);
 
