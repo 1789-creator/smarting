@@ -8,7 +8,9 @@
  *   3. dyn 回落到 LOWER 以下后重新“上膛”，dyn 再次超过 UPPER 且
  *      距离上一步 >= 250ms 时步数 +1；阈值带迟滞，避免一次步伐反复计数；
  *   4. 步数保存在 RTC 备份寄存器 BKP_DR4/DR5 中，复位/重新上电
- *      （VBAT 有纽扣电池供电时）不会丢失。
+ *      （VBAT 有纽扣电池供电时）不会丢失；
+ *   5. 自动按天统计：每次采样检查 RTC 日期，跨过零点后步数自动清零，
+ *      无需按键或串口命令；同一天内复位/重新上电继续累计。
  *
  * 阈值可通过下面的宏按实际佩戴方式微调。
  */
@@ -25,12 +27,16 @@
 #define PEDOMETER_BKP_STEPS_L    BKP_DR4
 #define PEDOMETER_BKP_STEPS_H    BKP_DR5
 #define PEDOMETER_BKP_MAGIC      BKP_DR6
-#define PEDOMETER_BKP_MAGIC_VAL  0x5A3CU
+#define PEDOMETER_BKP_DAY        BKP_DR7
+#define PEDOMETER_BKP_MAGIC_VAL  0x5A3DU   /* v2：增加自动日切所需的日期记录 */
+#define PEDOMETER_DAY_CHECK_MS   1000UL    /* 每 1 秒检查一次是否跨天 */
 
 static uint32_t s_steps = 0UL;
 static int32_t  s_gravity = 0L;
 static uint32_t s_last_sample_ms = 0UL;
 static uint32_t s_last_step_ms = 0UL;
+static uint32_t s_last_day_check_ms = 0UL;
+static uint16_t s_day_index = 0U;
 static uint8_t  s_has_sample = 0U;
 static uint8_t  s_armed = 0U;
 
@@ -64,41 +70,54 @@ static void Pedometer_SaveSteps(void)
 {
     BKP_WriteBackupRegister(PEDOMETER_BKP_STEPS_L, (uint16_t)(s_steps & 0xFFFFUL));
     BKP_WriteBackupRegister(PEDOMETER_BKP_STEPS_H, (uint16_t)((s_steps >> 16) & 0xFFFFUL));
+    BKP_WriteBackupRegister(PEDOMETER_BKP_DAY, s_day_index);
     BKP_WriteBackupRegister(PEDOMETER_BKP_MAGIC, PEDOMETER_BKP_MAGIC_VAL);
+}
+
+/* RTC 计数器以 2026-01-01 00:00:00 为 0，每 86400 秒为一天 */
+static uint16_t Pedometer_CurrentDay(void)
+{
+    return (uint16_t)(RTC_GetCounter() / 86400UL);
 }
 
 /* 上电调用一次：从备份域恢复上次步数（首次运行为 0） */
 void BSP_Pedometer_Init(void)
 {
     uint32_t saved;
+    uint16_t saved_day;
+    uint16_t today;
 
     RCC_APB1PeriphClockCmd(RCC_APB1Periph_PWR | RCC_APB1Periph_BKP, ENABLE);
     PWR_BackupAccessCmd(ENABLE);
+    today = Pedometer_CurrentDay();
 
     if (BKP_ReadBackupRegister(PEDOMETER_BKP_MAGIC) == PEDOMETER_BKP_MAGIC_VAL)
     {
         saved = ((uint32_t)BKP_ReadBackupRegister(PEDOMETER_BKP_STEPS_H) << 16) |
                 (uint32_t)BKP_ReadBackupRegister(PEDOMETER_BKP_STEPS_L);
-        /* 简单合理性检查，避免备份域未初始化时的大数 */
-        if (saved <= 100000000UL)
+        saved_day = BKP_ReadBackupRegister(PEDOMETER_BKP_DAY);
+        /* 只恢复同一天的步数；简单合理性检查，避免备份域未初始化时的大数 */
+        if ((saved_day == today) && (saved <= 100000000UL))
         {
             s_steps = saved;
         }
         else
         {
             s_steps = 0UL;
-            Pedometer_SaveSteps();
         }
     }
     else
     {
         s_steps = 0UL;
-        Pedometer_SaveSteps();
     }
+
+    s_day_index = today;
+    Pedometer_SaveSteps();   /* 同时写入新版本 magic 与当天日期 */
 
     s_gravity = 0L;
     s_last_sample_ms = 0UL;
     s_last_step_ms = 0UL;
+    s_last_day_check_ms = 0UL;
     s_has_sample = 0U;
     s_armed = 0U;
 }
@@ -113,6 +132,22 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
     int32_t  ax32 = (int32_t)ax;
     int32_t  ay32 = (int32_t)ay;
     int32_t  az32 = (int32_t)az;
+    uint16_t today;
+
+    /* 自动按天统计：每秒检查一次 RTC 日期，过了零点立即从 0 开始重新计步 */
+    if ((now_ms - s_last_day_check_ms) >= PEDOMETER_DAY_CHECK_MS)
+    {
+        s_last_day_check_ms = now_ms;
+        today = Pedometer_CurrentDay();
+        if (today != s_day_index)
+        {
+            s_day_index = today;
+            s_steps = 0UL;
+            s_last_step_ms = now_ms;
+            s_armed = 1U;
+            Pedometer_SaveSteps();
+        }
+    }
 
     /* ±4g 量程下 |a| <= 32768。先取绝对值并缩小 2 倍再平方，
      * 平方和最大 3*16384^2 = 805M < 2^32，不会溢出；
@@ -168,6 +203,7 @@ uint32_t BSP_Pedometer_GetSteps(void)
 void BSP_Pedometer_Reset(void)
 {
     s_steps = 0UL;
+    s_day_index = Pedometer_CurrentDay();
     s_last_step_ms = s_last_sample_ms;
     s_armed = 1U;
     Pedometer_SaveSteps();
