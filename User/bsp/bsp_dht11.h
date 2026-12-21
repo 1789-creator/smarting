@@ -17,5 +17,6 @@ void DHT11_Init(void);
  * 返回 DHT11_OK 表示成功
  */
 uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td);
+uint8_t DHT11_GetPinLevel(void);
 
 #endif

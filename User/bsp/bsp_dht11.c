@@ -36,12 +36,13 @@ static void DelayMs(uint32_t ms)
     }
 }
 
-/* 数据线设为推挽输出 */
+/* 数据线设为开漏输出：拉低时可靠驱动，释放时由外部上拉恢复高电平，
+ * 避免推挽输出高电平和 DHT11 应答拉低之间发生总线争用。 */
 static void DHT11_SetOutput(void)
 {
     GPIO_InitTypeDef gpio;
     gpio.GPIO_Pin = DHT11_PIN;
-    gpio.GPIO_Mode = GPIO_Mode_Out_PP;
+    gpio.GPIO_Mode = GPIO_Mode_Out_OD;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
     GPIO_Init(DHT11_PORT, &gpio);
 }
@@ -124,10 +125,11 @@ uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td)
     GPIO_ResetBits(DHT11_PORT, DHT11_PIN);
     DelayMs(20);
     GPIO_SetBits(DHT11_PORT, DHT11_PIN);
-    DelayUs(30);
 
-    /* 2. 切换为输入，等待 DHT11 响应 */
+    /* 2. 立即释放为输入上拉，再由上拉拉高 30us，等待 DHT11 响应。
+     *    先释放再等，避免 DHT11 提前拉低时与主机推挽高电平冲突。 */
     DHT11_SetInput();
+    DelayUs(30);
 
     if (!DHT11_WaitLevel(Bit_RESET, DHT11_TIMEOUT_US))
     {
@@ -164,4 +166,10 @@ uint8_t DHT11_Read(uint8_t *hi, uint8_t *hd, uint8_t *ti, uint8_t *td)
     *ti = buf[2];
     *td = buf[3];
     return DHT11_OK;
+}
+
+/* 调试用：返回数据线 PE6 当前电平（输入上拉时未接传感器也为 1） */
+uint8_t DHT11_GetPinLevel(void)
+{
+    return (GPIO_ReadInputDataBit(DHT11_PORT, DHT11_PIN) == Bit_SET) ? 1U : 0U;
 }

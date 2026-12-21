@@ -6,7 +6,7 @@
 
 | 器件 | 引脚 | 说明 |
 |------|------|------|
-| DHT11 DATA | PE6 | 单总线数据线（模块已带上拉电阻） |
+| DHT11 DATA | PE6 | 单总线数据线（开漏驱动 + 上拉输入，模块需有上拉电阻） |
 | DHT11 VCC  | 3.3V | 供电 |
 | DHT11 GND  | GND | 地 |
 | RGB 红/绿/蓝 | PB5 / PB0 / PB1 | 共阳七色灯，低电平点亮 |
@@ -24,7 +24,7 @@
 |------|--------|------|
 | vLedTask | 2 | K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色 |
 | vBeepTask | 2 | K2 开关 SOS 蜂鸣器 |
-| vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
+| vDht11Task | 1 | 每 2 秒读一次 DHT11；每次最多重试 3 次（间隔 100ms），失败时串口打印 PE6 实时电平，便于检查接线 |
 | vTimeSyncTask | 1 | 解析 USART1 收到的 `TIME=YYYY-MM-DD HH:MM:SS` 校时命令并更新 RTC（每 20ms 检查一次环形缓冲区） |
 | vStepTask | 2 | 每 20ms（50Hz）读一次 MPU6050 三轴加速度，检测一次晃动记一步，之后须连续静止 600ms 才允许下一次；每秒检查 RTC 日期，跨天自动清零，步数变化写入备份寄存器 |
 | vDisplayTask | 1 | 先铺 240×320 壁纸，再用必要字符点阵字库叠加显示温湿度、时间日期、实时步数、姓名/班级/学号（每 200ms 检查刷新） |
@@ -102,7 +102,7 @@
 ## 说明
 
 - FreeRTOS 使用 SysTick 作为系统节拍（`configTICK_RATE_HZ = 1000`），中断优先级分组为 `NVIC_PriorityGroup_4`；
-- DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；
+- DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；起始信号改用开漏输出并在释放为输入上拉后才计时等待，避免传感器提前拉低时产生总线争用；失败后自动重试 3 次，串口提示 `DHT11 no response (PE6=1)`（未接/未拉低）或 `PE6=0`（线路被拉低）；
 - 按键 EXTI 中断优先级设为 6（≥ `configMAX_SYSCALL_INTERRUPT_PRIORITY` 的 5），符合 FreeRTOS 从 ISR 调用 API 的要求；
 - LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动，自动识别 ILI9341 / ST7789V 并加载对应初始化序列；显示由点阵字库直接绘制，不再依赖 emWin；
 - 字库已精简为必要字符子集（19 个 ASCII + 28 个中文/符号字形），不再内置完整 7445 字 GB2312 表；两页 240×320 的 256 色壁纸（各约 77KB）仍在内部 Flash 中。当前 RO 数据约 153KB，Code+RO 约 172KB（小于 512KB Flash），生成的 HEX 文件约 494KB；

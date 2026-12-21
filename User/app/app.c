@@ -150,14 +150,25 @@ static void vBeepTask(void *pv)
 static void vDht11Task(void *pv)
 {
     uint8_t hi, hd, ti, td;
-    uint8_t r;
+    uint8_t r = DHT11_ERR_NOACK;
+    uint8_t tries;
     char msg[48];
 
     (void)pv;
 
     for (;;)
     {
-        r = DHT11_Read(&hi, &hd, &ti, &td);
+        /* 每次上报最多尝试 3 次，间隔 100ms，兼容上电稳定较慢或偶发时序误差 */
+        for (tries = 0U; tries < 3U; tries++)
+        {
+            r = DHT11_Read(&hi, &hd, &ti, &td);
+            if (r == DHT11_OK)
+            {
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+
         if (r == DHT11_OK)
         {
             s_temp10 = (int16_t)(ti * 10 + td);
@@ -167,10 +178,12 @@ static void vDht11Task(void *pv)
         }
         else if (r == DHT11_ERR_NOACK)
         {
-            sprintf(msg, "DHT11 no response (check wire/power)\r\n");
+            s_dht_valid = 0U;
+            sprintf(msg, "DHT11 no response (PE6=%u)\r\n", (unsigned int)DHT11_GetPinLevel());
         }
         else
         {
+            s_dht_valid = 0U;
             sprintf(msg, "DHT11 checksum error\r\n");
         }
         BSP_USART_SendString(msg);
