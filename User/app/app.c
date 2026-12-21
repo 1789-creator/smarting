@@ -3,17 +3,17 @@
  * @brief   应用层（FreeRTOS）：K1/K2 控制七色灯和 SOS 蜂鸣器，DHT11 周期上报
  *
  * 任务划分：
- *   vLedTask    优先级 2 —— K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色
- *   vBeepTask   优先级 2 —— K2 开关 SOS 蜂鸣器
- *   vDht11Task  优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
- *   vDisplayTask 优先级 1 —— 用 STemWin 在 LCD 上显示温湿度与日期时间
+ *   vLedTask     优先级 2 —— K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色
+ *   vBeepTask    优先级 2 —— K2 开关 SOS 蜂鸣器
+ *   vDht11Task   优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
+ *   vDisplayTask 优先级 1 —— 用 GB2312 点阵字库在 LCD 上显示温湿度、时间与个人信息
  */
 #include "app.h"
 #include <stdio.h>
+#include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
 #include "semphr.h"
-#include "GUI.h"
 #include "bsp_led.h"
 #include "bsp_beep.h"
 #include "bsp_usart.h"
@@ -21,10 +21,9 @@
 #include "bsp_key.h"
 #include "bsp_rtc.h"
 #include "bsp_ili9341_lcd.h"
+#include "bsp_lcd_text.h"
 
-/* ===== 个人信息（改成你自己的即可） =====
- * 注意：emWin 自带字体只含 ASCII，姓名/班级请先用拼音或英文填写；
- *       如需显示中文，需要另外添加中文字库。 */
+/* ===== 个人信息（改成你自己的即可，支持中文） ===== */
 #define DISPLAY_NAME    "Zhang Ran"
 #define DISPLAY_CLASS   "Class 2"
 #define DISPLAY_ID      "249051191072"
@@ -60,10 +59,10 @@ static volatile uint8_t s_dht_valid;
 static volatile uint8_t s_page;
 
 /* 个人信息页的字体颜色循环表：每次切换到第二屏时换一种颜色 */
-static const int s_info_colors[] =
+static const uint16_t s_info_colors[] =
 {
-    GUI_RED, GUI_GREEN, GUI_BLUE, GUI_YELLOW,
-    GUI_MAGENTA, GUI_CYAN, GUI_ORANGE, GUI_WHITE
+    LCD_COL_RED, LCD_COL_GREEN, LCD_COL_BLUE, LCD_COL_YELLOW,
+    LCD_COL_MAGENTA, LCD_COL_CYAN, LCD_COL_ORANGE, LCD_COL_WHITE
 };
 #define INFO_COLOR_COUNT   ((uint8_t)(sizeof(s_info_colors) / sizeof(s_info_colors[0])))
 static uint8_t s_info_color_index;
@@ -160,23 +159,23 @@ static void vDht11Task(void *pv)
     }
 }
 
-/* 显示任务：用 STemWin 在 LCD 上显示页面
+/* 显示任务：直接用点阵字库绘制（不依赖 emWin）
  *   页面 0：DHT11 温湿度 + 时间/日期
  *   页面 1：姓名 / 班级 / 学号
  * 每按一次 K1 在两个页面之间切换。 */
 static void vDisplayTask(void *pv)
 {
     char buf[32];
+    char prev_t[16] = "";
+    char prev_h[16] = "";
+    char prev_tm[16] = "";
+    char prev_dt[16] = "";
     int16_t t, h;
     uint16_t year;
     uint8_t month, day, hour, minute, second;
     uint8_t page;
     uint8_t drawn = 0xFF;
-    int info_color = GUI_WHITE;
-
-    GUI_Init();                       /* 初始化 emWin，内部会调用 ILI9341_Init 点亮屏幕 */
-    GUI_SetBkColor(GUI_BLACK);
-    GUI_Clear();
+    uint16_t info_color = LCD_COL_WHITE;
 
     for (;;)
     {
@@ -186,96 +185,96 @@ static void vDisplayTask(void *pv)
         if (page != drawn)
         {
             drawn = page;
-            GUI_SetBkColor(GUI_BLACK);
-            GUI_Clear();
-
-            if (page == 1)
-            {
-                /* 每次切换到个人信息页，换一种字体颜色 */
-                info_color = s_info_colors[s_info_color_index];
-                s_info_color_index = (uint8_t)((s_info_color_index + 1U) % INFO_COLOR_COUNT);
-            }
+            prev_t[0] = '\0';
+            prev_h[0] = '\0';
+            prev_tm[0] = '\0';
+            prev_dt[0] = '\0';
+            LCD_Text_FillRect(0, 0, 240, 320, LCD_COL_BLACK);
 
             if (page == 0)
             {
                 /* 页面 0：温湿度 + 时间/日期 */
-                GUI_SetColor(GUI_WHITE);
-                GUI_SetFont(&GUI_Font16B_1);
-                GUI_DispStringAt("DHT11 Monitor", 20, 12);
+                LCD_Text_DispString(50, 8, "DHT11 \xE6\xB8\xA9\xE6\xB9\xBF\xE5\xBA\xA6\xE7\x9B\x91\xE6\xB5\x8B", LCD_COL_WHITE, LCD_COL_BLACK);
 
-                GUI_SetColor(GUI_GRAY);
-                GUI_DrawHLine(40, 10, 230);
+                LCD_Text_DispString(10, 50, "\xE6\xB8\xA9\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_YELLOW, LCD_COL_BLACK);
+                LCD_Text_DispString(10, 90, "\xE6\xB9\xBF\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_GREEN, LCD_COL_BLACK);
+                LCD_Text_DispString(10, 140, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, LCD_COL_BLACK);
+                LCD_Text_DispString(10, 180, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, LCD_COL_BLACK);
 
-                GUI_SetColor(GUI_YELLOW);
-                GUI_DispStringAt("Temp:", 15, 70);
-                GUI_DispStringAt("Humi:", 15, 125);
-                GUI_SetColor(GUI_CYAN);
-                GUI_DispStringAt("Time:", 15, 180);
-                GUI_SetColor(GUI_LIGHTGRAY);
-                GUI_DispStringAt("Date:", 15, 235);
+                LCD_Text_DispString(10, 270, "K1 \xE5\x88\x87\xE6\x8D\xA2\xE9\xA1\xB5\xE9\x9D\xA2", LCD_COL_WHITE, LCD_COL_BLACK);
             }
             else
             {
-                /* 页面 1：姓名 / 班级 / 学号 */
-                GUI_SetColor(info_color);
-                GUI_SetFont(&GUI_Font16B_1);
-                GUI_DispStringAt("Student Info", 20, 20);
+                /* 页面 1：姓名 / 班级 / 学号，每次进入换一种颜色 */
+                info_color = s_info_colors[s_info_color_index];
+                s_info_color_index = (uint8_t)((s_info_color_index + 1U) % INFO_COLOR_COUNT);
 
-                GUI_SetColor(GUI_GRAY);
-                GUI_DrawHLine(48, 10, 230);
+                LCD_Text_DispString(88, 20, "\xE5\xAD\xA6\xE7\x94\x9F\xE4\xBF\xA1\xE6\x81\xAF", info_color, LCD_COL_BLACK);
 
-                GUI_SetColor(info_color);
-                GUI_DispStringAt("Name:", 15, 90);
-                GUI_DispStringAt("Class:", 15, 150);
-                GUI_DispStringAt("ID:", 15, 210);
+                LCD_Text_DispString(10, 80, "\xE5\xA7\x93\xE5\x90\x8D\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 80, DISPLAY_NAME, info_color, LCD_COL_BLACK);
 
-                /* 个人信息内容（修改 DISPLAY_NAME / DISPLAY_CLASS / DISPLAY_ID 宏） */
-                GUI_DispStringAt(DISPLAY_NAME, 15, 115);
-                GUI_DispStringAt(DISPLAY_CLASS, 15, 175);
-                GUI_DispStringAt(DISPLAY_ID, 15, 235);
+                LCD_Text_DispString(10, 130, "\xE7\x8F\xAD\xE7\xBA\xA7\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 130, DISPLAY_CLASS, info_color, LCD_COL_BLACK);
+
+                LCD_Text_DispString(10, 180, "\xE5\xAD\xA6\xE5\x8F\xB7\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 180, DISPLAY_ID, info_color, LCD_COL_BLACK);
+
+                LCD_Text_DispString(10, 270, "K1 \xE5\x88\x87\xE6\x8D\xA2\xE9\xA1\xB5\xE9\x9D\xA2", info_color, LCD_COL_BLACK);
             }
         }
 
         /* 页面 0 才需要刷新温湿度与时间 */
         if (page == 0)
         {
-            GUI_SetFont(&GUI_Font24B_1);
-
             if (s_dht_valid)
             {
-                GUI_SetColor(GUI_ORANGE);
                 t = s_temp10;
-                sprintf(buf, "%2d.%d C ", (int)(t / 10), (int)(t % 10));
+                sprintf(buf, "%d.%d\xE2\x84\x83", (int)(t / 10), (int)(t % 10));
             }
             else
             {
-                GUI_SetColor(GUI_GRAY);
-                sprintf(buf, " --.- C ");
+                sprintf(buf, "--.-\xE2\x84\x83");
             }
-            GUI_DispStringAt(buf, 85, 70);
+            if (strcmp(buf, prev_t) != 0)
+            {
+                strcpy(prev_t, buf);
+                LCD_Text_FillRect(58, 50, 170, 16, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 50, buf, LCD_COL_ORANGE, LCD_COL_BLACK);
+            }
 
             if (s_dht_valid)
             {
-                GUI_SetColor(GUI_GREEN);
                 h = s_humi10;
-                sprintf(buf, "%2d.%d %% ", (int)(h / 10), (int)(h % 10));
+                sprintf(buf, "%d.%d%%", (int)(h / 10), (int)(h % 10));
             }
             else
             {
-                GUI_SetColor(GUI_GRAY);
-                sprintf(buf, " --.- %% ");
+                sprintf(buf, "--.-%%");
             }
-            GUI_DispStringAt(buf, 85, 125);
+            if (strcmp(buf, prev_h) != 0)
+            {
+                strcpy(prev_h, buf);
+                LCD_Text_FillRect(58, 90, 170, 16, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 90, buf, LCD_COL_GREEN, LCD_COL_BLACK);
+            }
 
-            GUI_SetColor(GUI_WHITE);
             BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
             sprintf(buf, "%02d:%02d:%02d", hour, minute, second);
-            GUI_DispStringAt(buf, 85, 180);
+            if (strcmp(buf, prev_tm) != 0)
+            {
+                strcpy(prev_tm, buf);
+                LCD_Text_FillRect(58, 140, 170, 16, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 140, buf, LCD_COL_WHITE, LCD_COL_BLACK);
+            }
 
-            GUI_SetFont(&GUI_Font16B_1);
-            GUI_SetColor(GUI_LIGHTGRAY);
             sprintf(buf, "%04d-%02d-%02d", year, month, day);
-            GUI_DispStringAt(buf, 85, 235);
+            if (strcmp(buf, prev_dt) != 0)
+            {
+                strcpy(prev_dt, buf);
+                LCD_Text_FillRect(58, 180, 170, 16, LCD_COL_BLACK);
+                LCD_Text_DispString(58, 180, buf, LCD_COL_GRAY, LCD_COL_BLACK);
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(200));
@@ -290,7 +289,7 @@ void App_Init(void)
     BSP_USART_Init();
     DHT11_Init();
     BSP_RTC_Init();
-    ILI9341_Init();          /* 先初始化 LCD 并读取控制器 ID（供 emWin 选颜色格式） */
+    ILI9341_Init();          /* 初始化 LCD 并读取控制器 ID */
     ILI9341_FillScreen(0xF800);   /* 上电自检：全屏刷红 */
     {
         char lcdmsg[32];
@@ -305,7 +304,7 @@ void App_Init(void)
     xTaskCreate(vLedTask, "led",   configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
-    xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 12, NULL, 1, NULL);
+    xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
 
     BSP_USART_SendString("FreeRTOS: K1=LED K2=beep\r\n");
 }

@@ -14,7 +14,7 @@
 | 按键 K1    | PA0 | 高电平按下（外部下拉） |
 | 按键 K2    | PC13 | 高电平按下 |
 | USART1 TX/RX | PA9 / PA10 | 115200 8N1 |
-| LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火 3.2 寸 ILI9341 屏，低电平背光 |
+| LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火指南者 3.2 寸屏，低电平背光；ILI9341 / ST7789V 自动识别 |
 
 ## 功能（FreeRTOS 任务划分）
 
@@ -23,25 +23,28 @@
 | vLedTask | 2 | K1 开关七色灯（同时切换 LCD 页面），灯亮时每 500ms 循环变色 |
 | vBeepTask | 2 | K2 开关 SOS 蜂鸣器 |
 | vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
-| vDisplayTask | 1 | 用 STemWin 在 LCD 上显示温湿度、时间和日期（每 200ms 刷新） |
+| vDisplayTask | 1 | 用 GB2312 点阵字库在 LCD 上显示温湿度、时间日期、姓名/班级/学号（每 200ms 检查刷新） |
 
 按键 K1/K2 用 EXTI 外部中断 + 二值信号量，中断里 `xSemaphoreGiveFromISR` 通知任务。
 
 > **K1 页面切换**：LCD 有两个页面，每按一次 K1 在「DHT11 温湿度 + 时间日期」和「姓名 / 班级 / 学号」之间切换（K1 原来的七色灯开关功能保留，同一次按键同时生效）。
 > 每次切换到第二屏（个人信息页）时，第二屏的字体颜色会在红 / 绿 / 蓝 / 黄 / 紫 / 青 / 橙 / 白之间自动换一种。
 > 个人信息在 `User/app/app.c` 顶部的 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 三个宏里修改。
-> 注意：emWin 自带字体只含 ASCII，姓名/班级请先用拼音或英文；如需中文显示要另外添加中文字库。
+> 已内置 GB2312 16×16 中文点阵字库（7445 个字符）和 ASCII 16×16 点阵字库，页面上直接显示中文。字符串支持 UTF-8 和 GB2312 两种编码，在 Keil 里直接改 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 为中文即可。
 
 ## 目录结构
 
 ```
 ├── Libraries\       CMSIS + STM32F10x 标准外设库
 ├── FreeRTOS\        FreeRTOS 内核（tasks/queue/list/port/heap_4 + 配置）
-├── STemWin图形库\   STemWin 图形库 + emWin 配置 + ILI9341(FSMC) 驱动
+├── STemWin图形库\   其中的 Config\lcd\bsp_ili9341_lcd.c 为本次使用的 ILI9341/ST7789V(FSMC) 驱动；STemWin 库本身已不参与编译
 ├── User\
 │   ├── main.c       初始化 + vTaskStartScheduler
 │   ├── app\         应用任务（LED / 蜂鸣器 / DHT11 / LCD 显示）
 │   └── bsp\         驱动（dht11 / key / led / beep / usart / rtc）
+│       ├── bsp_lcd_text.c/.h   点阵文字绘制（UTF-8 / GB2312 字符串）
+│       ├── font_gb2312_16x16.c/.h  GB2312 全字库 7445 字，16×16
+│       └── font_ascii_16x16.c/.h   ASCII 16×16 点阵
 ├── MDK-ARM\
 │   └── DHT11.uvprojx Keil 工程
 └── keilkill.bat     清理编译产物的脚本
@@ -58,8 +61,9 @@
 - FreeRTOS 使用 SysTick 作为系统节拍（`configTICK_RATE_HZ = 1000`），中断优先级分组为 `NVIC_PriorityGroup_4`；
 - DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；
 - 按键 EXTI 中断优先级设为 6（≥ `configMAX_SYSCALL_INTERRUPT_PRIORITY` 的 5），符合 FreeRTOS 从 ISR 调用 API 的要求；
-- LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动 ILI9341，emWin 使用 32KB 内部 SRAM 缓冲（`GUIConf.c`）；
+- LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动，自动识别 ILI9341 / ST7789V 并加载对应初始化序列；显示由点阵字库直接绘制，不再依赖 emWin；
+- GB2312 16 点阵字库放在内部 Flash 的只读数据中（约 253KB，工程 RO 数据约 267KB，总 Flash 占用约 280KB < 512KB）；
+- 上电先全屏刷红做自检，并向 USART1 打印 `LCD ID: 0x9341` 或 `0x8552`，便于确认屏幕控制器；
 - 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI），首次上电从 2026-01-01 00:00:00 开始计数，由 `bsp_rtc.c` 换算为日期时间；
-- emWin 与 FreeRTOS 通过 `GUI_X_FreeRTOS.c` 适配（工程已定义 `OS_SUPPORT`，`GUI_OS=1`）。
 
-> 目标芯片 STM32F103ZE（野火 iSO-STM32 板，512KB Flash）。若用 C8T6 需改器件/启动文件/宏/Flash 大小。
+> 原理图主控为 STM32F103VET6（野火指南者，512KB Flash / 64KB RAM）；工程器件仍选 STM32F103ZE（同高密度、同 Flash/RAM，代码兼容）。
