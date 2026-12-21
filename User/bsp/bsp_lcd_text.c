@@ -3,9 +3,9 @@
  * @brief   基于 ILI9341 驱动的点阵文字绘制实现
  *
  * 支持：
- *   - ASCII 16x16 点阵（字宽 10px）
- *   - GB2312 全部 7445 个字符 16x16 点阵（UTF-8 字符串）
- * 中文点阵字库由生成脚本从 Windows 宋体 16px 生成并存入内部 Flash。
+ *   - ASCII 16x16 必要字符子集（字宽 10px）
+ *   - GB2312 必要汉字子集 16x16 点阵（UTF-8 / GB2312 字符串均可）
+ * 只保存固件实际显示的字符，字形由 gen_font.py 从 Windows 宋体 16px 生成。
  */
 #include "bsp_lcd_text.h"
 #include "bsp_ili9341_lcd.h"
@@ -56,7 +56,22 @@ static const uint8_t *LCD_FindGlyph(uint16_t cp)
     return 0;
 }
 
-/* 画一个 ASCII 字符（16x16 单元，有效宽 10px） */
+/* 在稀疏 ASCII 字符表中查找字形 */
+static const uint8_t *LCD_FindAsciiGlyph(uint8_t ch)
+{
+    uint8_t i;
+
+    for (i = 0U; i < FONT_ASCII_COUNT; i++)
+    {
+        if (g_ascii_chars[i] == ch)
+        {
+            return &g_ascii_16x16[(uint32_t)i * 32U];
+        }
+    }
+    return 0;
+}
+
+/* 画一个 ASCII 字符（16x16 单元，有效宽 10px）；字库没有的字符画 '?' */
 static void LCD_DrawAscii(uint16_t x, uint16_t y, uint8_t ch, uint16_t fg, uint16_t bg)
 {
     const uint8_t *glyph;
@@ -64,11 +79,15 @@ static void LCD_DrawAscii(uint16_t x, uint16_t y, uint8_t ch, uint16_t fg, uint1
     uint8_t b0, b1;
     int bit;
 
-    if ((ch < FONT_ASCII_FIRST) || (ch >= (FONT_ASCII_FIRST + FONT_ASCII_COUNT)))
+    glyph = LCD_FindAsciiGlyph(ch);
+    if (glyph == 0)
     {
-        ch = '?';
+        glyph = LCD_FindAsciiGlyph((uint8_t)'?');
     }
-    glyph = &g_ascii_16x16[(uint32_t)(ch - FONT_ASCII_FIRST) * 32U];
+    if (glyph == 0)
+    {
+        return;
+    }
 
     LCD_SetWindow(x, y, (uint16_t)(x + 15U), (uint16_t)(y + 15U));
 
@@ -181,6 +200,22 @@ static uint8_t LCD_IsUTF8(const uint8_t *p)
     return 1;
 }
 
+/* 小规模 GB2312 双字节码 -> Unicode 查表（只包含字库中保留的汉字） */
+static uint16_t LCD_Gb2312ToUcs(uint8_t hi, uint8_t lo)
+{
+    uint16_t gb = (uint16_t)(((uint16_t)hi << 8) | lo);
+    uint8_t i;
+
+    for (i = 0U; i < FONT_GB2312_COUNT; i++)
+    {
+        if (g_gb2312_gb[i] == gb)
+        {
+            return g_gb2312_cp[i];
+        }
+    }
+    return 0xFFFFU;
+}
+
 /*
  * 绘制字符串（含中文），自动识别 UTF-8 或 GB2312 编码。
  * 返回结束处的 x 坐标。
@@ -237,8 +272,7 @@ uint16_t LCD_Text_DispString(uint16_t x, uint16_t y, const char *str, uint16_t f
             uint16_t cp = 0xFFFF;
             if ((p[0] >= 0xA1U) && (p[0] <= 0xF7U) && (p[1] >= 0xA1U) && (p[1] <= 0xFEU))
             {
-                uint16_t idx = (uint16_t)(((uint16_t)p[0] - 0xA1U) * 94U + ((uint16_t)p[1] - 0xA1U));
-                cp = g_gb2312_to_ucs[idx];
+                cp = LCD_Gb2312ToUcs(p[0], p[1]);
                 p += 2;
             }
             else

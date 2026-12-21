@@ -27,7 +27,7 @@
 | vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
 | vTimeSyncTask | 1 | 解析 USART1 收到的 `TIME=YYYY-MM-DD HH:MM:SS` 校时命令并更新 RTC（每 20ms 检查一次环形缓冲区） |
 | vStepTask | 2 | 每 20ms（50Hz）读一次 MPU6050 三轴加速度，自动运行迟滞峰值计步；每秒检查 RTC 日期，跨天自动清零，步数变化写入备份寄存器 |
-| vDisplayTask | 1 | 先铺 240×320 壁纸，再用 GB2312 点阵字库叠加显示温湿度、时间日期、实时步数、姓名/班级/学号（每 200ms 检查刷新） |
+| vDisplayTask | 1 | 先铺 240×320 壁纸，再用必要字符点阵字库叠加显示温湿度、时间日期、实时步数、姓名/班级/学号（每 200ms 检查刷新） |
 | vTouchTask | 1 | 每 20ms 检测 XPT2046 的 PENIRQ，连续 3 次（约 60ms）为低后切换一页，松开才能再次触发 |
 
 按键 K1/K2 用 EXTI 外部中断 + 二值信号量，中断里 `xSemaphoreGiveFromISR` 通知任务。
@@ -36,7 +36,7 @@
 > **触摸页面切换**：也可直接用手触摸屏幕任意位置，触摸一次同样在两页之间切换（与 K1 并行可用）。
 > 第二屏（个人信息页）文字固定为洋红色（`app.c` 中的 `INFO_PAGE_COLOR` 可改），与第一屏配色区分。
 > 个人信息在 `User/app/app.c` 顶部的 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 三个宏里修改。
-> 已内置 GB2312 16×16 中文点阵字库（7445 个字符）和 ASCII 16×16 点阵字库，页面上直接显示中文。字符串支持 UTF-8 和 GB2312 两种编码，在 Keil 里直接改 `DISPLAY_NAME` / `DISPLAY_CLASS` / `DISPLAY_ID` 为中文即可。
+> 字库只保留固件实际显示的字符：**19 个 ASCII 字符 + 28 个非 ASCII 字符**（常用汉字、全角冒号、℃）。字符串仍支持 UTF-8 和 GB2312 两种编码；如果要改姓名/班级或新增界面文字，请先把新字符加入 `Tools/gen_font.py` 的 `UI_TEXT`，重新运行脚本生成字库后再编译，否则字库里没有的字会显示成 `?`。
 
 ## 目录结构
 
@@ -49,8 +49,8 @@
 │   ├── app\         应用任务（LED / 蜂鸣器 / DHT11 / LCD 显示）
 │   └── bsp\         驱动（dht11 / key / led / beep / usart / rtc）
 │       ├── bsp_lcd_text.c/.h   点阵文字绘制（UTF-8 / GB2312 字符串）
-│       ├── font_gb2312_16x16.c/.h  GB2312 全字库 7445 字，16×16
-│       ├── font_ascii_16x16.c/.h   ASCII 16×16 点阵
+│       ├── font_gb2312_16x16.c/.h  GB2312 必要汉字子集（28 字），16×16
+│       ├── font_ascii_16x16.c/.h   必要 ASCII 子集（19 字符），16×16
 │       ├── bsp_wallpaper.c/.h      240×320 壁纸绘制
 │       ├── wallpaper_data.c/.h     两页壁纸：256 色调色板 + 索引位图
 │       ├── bsp_touch.c/.h          XPT2046 触摸检测
@@ -59,7 +59,7 @@
 ├── MDK-ARM\
 │   └── DHT11.uvprojx Keil 工程
 ├── Tools\
-│   ├── gen_font.py     点阵字库生成脚本
+│   ├── gen_font.py     按 UI_TEXT 生成最小点阵字库（只保留用到的字）
 │   ├── gen_wallpaper.py 壁纸/布局背景生成脚本
 │   ├── sync_pc_time.ps1 电脑本地时间 → 串口校时脚本（自动找 CH340 串口）
 │   └── sync_pc_time.cmd 双击运行上面的校时脚本
@@ -105,7 +105,7 @@
 - DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；
 - 按键 EXTI 中断优先级设为 6（≥ `configMAX_SYSCALL_INTERRUPT_PRIORITY` 的 5），符合 FreeRTOS 从 ISR 调用 API 的要求；
 - LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动，自动识别 ILI9341 / ST7789V 并加载对应初始化序列；显示由点阵字库直接绘制，不再依赖 emWin；
-- GB2312 16 点阵字库（约 253KB）和两页 240×320 的 256 色壁纸（各约 77KB）都放在内部 Flash 只读数据中：RO 数据约 428KB，Code+RO 约 446KB < 512KB；
+- 字库已精简为必要字符子集（19 个 ASCII + 28 个中文/符号字形），不再内置完整 7445 字 GB2312 表；两页 240×320 的 256 色壁纸（各约 77KB）仍在内部 Flash 中。当前 RO 数据约 153KB，Code+RO 约 172KB（小于 512KB Flash），生成的 HEX 文件约 494KB；
 - 壁纸（用户提供的两张 Q 版人物图）、暗色渐变、圆角标题条/卡片、装饰线均已烘焙进 `wallpaper_data.c` 的 8 位索引图；`Tools/gen_wallpaper.py` 可重新生成；
 - 上电后显示两页壁纸界面，并向 USART1 打印 `LCD ID: 0x9341` 或 `0x8552`，便于确认屏幕控制器；
 - 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI）；`BSP_RTC_Init` 优先用编译时间初始化，之后由 `Tools/sync_pc_time.ps1` 通过 USART1 与电脑本地时间对齐；
