@@ -47,7 +47,7 @@
             <InvalidFlash>1</InvalidFlash>
           </TargetStatus>
           <OutputDirectory>..\Output\</OutputDirectory>
-          <OutputName>DHT14</OutputName>
+          <OutputName>DHT15</OutputName>
           <CreateExecutable>1</CreateExecutable>
           <CreateLib>0</CreateLib>
           <CreateHexFile>1</CreateHexFile>
@@ -591,26 +591,6 @@
               <FileName>bsp_touch.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\User\bsp\bsp_touch.h</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_wallpaper.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\bsp\bsp_wallpaper.c</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_wallpaper.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\User\bsp\bsp_wallpaper.h</FilePath>
-            </File>
-            <File>
-              <FileName>wallpaper_data.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\User\bsp\wallpaper_data.c</FilePath>
-            </File>
-            <File>
-              <FileName>wallpaper_data.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\User\bsp\wallpaper_data.h</FilePath>
             </File>
             <File>
               <FileName>font_ascii_16x16.c</FileName>
