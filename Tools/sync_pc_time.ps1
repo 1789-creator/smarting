@@ -4,11 +4,13 @@
 #   powershell -ExecutionPolicy Bypass -File .\Tools\sync_pc_time.ps1
 #   powershell -ExecutionPolicy Bypass -File .\Tools\sync_pc_time.ps1 -Port COM3
 #   powershell -ExecutionPolicy Bypass -File .\Tools\sync_pc_time.ps1 -Once
+#   powershell -ExecutionPolicy Bypass -File .\Tools\sync_pc_time.ps1 -ResetSteps
 
 param(
     [string]$Port = "",
     [int]$IntervalSeconds = 20,
-    [switch]$Once
+    [switch]$Once,
+    [switch]$ResetSteps
 )
 
 $ErrorActionPreference = "Stop"
@@ -106,6 +108,25 @@ try {
                 $sp = Open-BoardPort $target
                 Write-Host ("Opened {0} at {1} baud." -f $target, $baud)
                 Start-Sleep -Milliseconds 300
+
+                if ($ResetSteps) {
+                    try { [void]$sp.ReadExisting() } catch { }
+                    $resetBytes = [System.Text.Encoding]::ASCII.GetBytes("STEPS=0`n")
+                    $sp.Write($resetBytes, 0, $resetBytes.Length)
+                    $resetReply = ""
+                    $resetDeadline = (Get-Date).AddMilliseconds(700)
+                    while ((Get-Date) -lt $resetDeadline) {
+                        Start-Sleep -Milliseconds 25
+                        try { $resetReply += $sp.ReadExisting() } catch { }
+                        if ($resetReply -match 'STEPS OK') { break }
+                    }
+                    if ($resetReply -match 'STEPS OK') {
+                        Write-Host "Step counter cleared (STEPS=0)."
+                    } else {
+                        Write-Host "No STEPS OK reply; step counter was not confirmed cleared."
+                    }
+                    $ResetSteps = $false
+                }
             }
 
             # Try up to 3 frames to survive the ~25 ms DHT11 interrupt-off window.

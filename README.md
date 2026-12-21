@@ -1,6 +1,6 @@
 # smarting —— STM32F103 FreeRTOS：DHT11 温湿度 + LCD 显示 + K1/K2 按键控制七色灯/蜂鸣器
 
-基于 **FreeRTOS V9.0.0** 的 STM32F103 工程：DHT11 温湿度采集并通过 USART1 串口上报，同时在 LCD 上实时显示温湿度、时间与日期；K1/K2 两个按键分别控制七色 RGB 灯和 SOS 蜂鸣器。第一屏底部已为“步数”预留独立显示行（当前无计步传感器，暂时显示 `--` 占位）。
+基于 **FreeRTOS V9.0.0** 的 STM32F103 工程：DHT11 温湿度采集并通过 USART1 串口上报，同时在 LCD 上实时显示温湿度、时间与日期；外接 MPU6050 六轴模块采集三轴加速度并计步，第一屏底部显示实时步数（未检测到传感器时显示 `--`）；K1/K2 两个按键分别控制七色 RGB 灯和 SOS 蜂鸣器。
 
 ## 硬件接线
 
@@ -14,6 +14,7 @@
 | 按键 K1    | PA0 | 高电平按下（外部下拉） |
 | 按键 K2    | PC13 | 高电平按下 |
 | USART1 TX/RX | PA9 / PA10 | 115200 8N1 |
+| MPU6050（外接） | SCL=PB6、SDA=PB7、VCC=3.3V、GND=GND | 软件 I2C，与板载 AT24C02（PB6/PB7）共用总线和 4.7k 上拉；AD0=0 地址 0x68（自动兼容 0x69） |
 | LCD（FSMC） | PD7=CS(NE1)、PD11=DC(A16)、PD4=NOE、PD5=NWE、PD14/PD15/PD0/PD1/PD8~PD10 + PE7~PE15=D0~D15、PE1=RST、PD12=BK | 野火指南者 3.2 寸屏，低电平背光；ILI9341 / ST7789V 自动识别 |
 | 触摸屏（XPT2046） | CS=PD13、DCLK=PE0、DIN=PE2、DOUT=PE3、PENIRQ=PE4 | 3.2 寸电阻屏触摸脚（原理图 LCD_TP），触摸任意位置切换 LCD 页面 |
 
@@ -25,7 +26,8 @@
 | vBeepTask | 2 | K2 开关 SOS 蜂鸣器 |
 | vDht11Task | 1 | 每 2 秒读一次 DHT11 并通过串口上报 |
 | vTimeSyncTask | 1 | 解析 USART1 收到的 `TIME=YYYY-MM-DD HH:MM:SS` 校时命令并更新 RTC（每 20ms 检查一次环形缓冲区） |
-| vDisplayTask | 1 | 先铺 240×320 壁纸，再用 GB2312 点阵字库叠加显示温湿度、时间日期、步数占位符、姓名/班级/学号（每 200ms 检查刷新） |
+| vStepTask | 2 | 每 20ms（50Hz）读一次 MPU6050 三轴加速度，运行迟滞峰值计步，步数变化写入备份寄存器 |
+| vDisplayTask | 1 | 先铺 240×320 壁纸，再用 GB2312 点阵字库叠加显示温湿度、时间日期、实时步数、姓名/班级/学号（每 200ms 检查刷新） |
 | vTouchTask | 1 | 每 20ms 检测 XPT2046 的 PENIRQ，连续 3 次（约 60ms）为低后切换一页，松开才能再次触发 |
 
 按键 K1/K2 用 EXTI 外部中断 + 二值信号量，中断里 `xSemaphoreGiveFromISR` 通知任务。
@@ -51,7 +53,9 @@
 │       ├── font_ascii_16x16.c/.h   ASCII 16×16 点阵
 │       ├── bsp_wallpaper.c/.h      240×320 壁纸绘制
 │       ├── wallpaper_data.c/.h     两页壁纸：256 色调色板 + 索引位图
-│       └── bsp_touch.c/.h          XPT2046 触摸检测
+│       ├── bsp_touch.c/.h          XPT2046 触摸检测
+│       ├── bsp_mpu6050.c/.h        MPU6050 加速度计驱动（软件 I2C，PB6=SCL / PB7=SDA）
+│       └── bsp_pedometer.c/.h      计步算法、阈值与备份寄存器保存
 ├── MDK-ARM\
 │   └── DHT11.uvprojx Keil 工程
 ├── Tools\
@@ -86,7 +90,13 @@
 3. 固件收到合法时间后回 `TIME OK: YYYY-MM-DD HH:MM:SS\r\n`，随后第一屏时间/日期立即刷新；也可发送 `TIME?` 查询 RTC 当前时间。RTC 本身会继续走时，电脑脚本退出后不会停表。
 4. 如果串口不是 CH340 或自动识别失败，可手动指定端口：`...\sync_pc_time.ps1 -Port COM3`；只同步一次可加 `-Once`。
 
-> 第一屏步数：当前固件只有显示位置和 `--` 占位符，还没有计步采集。指南者开发板本身没有加速度计；确认外接传感器型号/接线后再接入计步算法。
+## 计步（外接 MPU6050）
+
+1. 按上表接线：MPU6050 的 **SCL→PB6、SDA→PB7、VCC→3.3V、GND→GND**。AD0 悬空/接地为 0x68，接高电平为 0x69，驱动会自动探测。
+2. 上电后 `vStepTask` 初始化 MPU6050（±4g、DLPF 约 44Hz、内部 100Hz），串口打印 `MPU6050 OK: ID=0x68, steps=N`；未找到模块时打印 `MPU6050 not found (SCL=PB6 SDA=PB7)`，屏幕步数显示 `--`，并每 1 秒重试。
+3. 计步算法在 `bsp_pedometer.c`：每 20ms 求三轴加速度模长 `sqrt(ax²+ay²+az²)`（与安装方向无关）→ 一阶低通估计重力基线 → 动态分量超过 `PEDOMETER_UPPER_RAW` 且距上一步 ≥250ms 记一步；回到 `PEDOMETER_LOWER_RAW` 以下后才允许下一步。阈值可按佩戴方式调整。
+4. 步数保存在备份寄存器 BKP_DR4/DR5（DR6 为有效标记），复位或 VBAT 纽扣电池供电下重新上电不会清零。可用串口发送 `STEPS?` 查询，`STEPS=0` 清零；也可运行 `Tools\sync_pc_time.cmd -ResetSteps` 在打开串口后顺便把步数清零。步行测试前建议先清零一次。
+5. 实机测试建议：先把模块固定好，发送 `STEPS=0` 清零，再正常步行；若手轻晃/敲击也能计数属于加速度峰值计步的正常现象，可适当调高阈值。
 
 ## 说明
 
@@ -94,10 +104,11 @@
 - DHT11 的微秒/毫秒延时用 TIM2 实现，不依赖 SysTick，与 FreeRTOS 互不冲突；
 - 按键 EXTI 中断优先级设为 6（≥ `configMAX_SYSCALL_INTERRUPT_PRIORITY` 的 5），符合 FreeRTOS 从 ISR 调用 API 的要求；
 - LCD 通过 FSMC Bank1 NORSRAM1（命令地址 0x60000000、数据地址 0x60020000）以 16 位总线驱动，自动识别 ILI9341 / ST7789V 并加载对应初始化序列；显示由点阵字库直接绘制，不再依赖 emWin；
-- GB2312 16 点阵字库（约 253KB）和两页 240×320 的 256 色壁纸（各约 77KB）都放在内部 Flash 只读数据中：RO 数据约 418KB，总 Flash 占用约 442KB < 512KB；
+- GB2312 16 点阵字库（约 253KB）和两页 240×320 的 256 色壁纸（各约 77KB）都放在内部 Flash 只读数据中：RO 数据约 428KB，Code+RO 约 446KB < 512KB；
 - 壁纸（用户提供的两张 Q 版人物图）、暗色渐变、圆角标题条/卡片、装饰线均已烘焙进 `wallpaper_data.c` 的 8 位索引图；`Tools/gen_wallpaper.py` 可重新生成；
 - 上电后显示两页壁纸界面，并向 USART1 打印 `LCD ID: 0x9341` 或 `0x8552`，便于确认屏幕控制器；
 - 时间来自 STM32F103 内部 RTC（LSE 32.768kHz，起振失败时回退 LSI）；`BSP_RTC_Init` 优先用编译时间初始化，之后由 `Tools/sync_pc_time.ps1` 通过 USART1 与电脑本地时间对齐；
-- USART1 接收使用 RXNE 中断 + 128 字节环形缓冲区，发送整帧时关中断避免与 DHT11 上报交叉；步数占位符位于第一屏底部卡片第三行（`app.c` 中 `STEP_PLACEHOLDER`）；
+- USART1 接收使用 RXNE 中断 + 128 字节环形缓冲区，发送整帧时关中断避免与 DHT11 上报交叉；步数由 `bsp_pedometer.c` 计算并在第一屏底部卡片第三行实时刷新；
+- MPU6050 使用 PB6/PB7 软件 I2C（开漏输出），不占用硬件 I2C 外设，也不影响板载 AT24C02 EEPROM；每次计步后写 BKP_DR4/DR5 持久化；
 
 > 原理图主控为 STM32F103VET6（野火指南者，512KB Flash / 64KB RAM）；工程器件仍选 STM32F103ZE（同高密度、同 Flash/RAM，代码兼容）。

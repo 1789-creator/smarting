@@ -7,6 +7,7 @@
  *   vBeepTask    优先级 2 —— K2 开关 SOS 蜂鸣器
  *   vDht11Task   优先级 1 —— 每 2 秒读一次 DHT11 并通过串口上报
  *   vTimeSyncTask优先级 1 —— 解析串口校时命令，把 RTC 同步为电脑本地时间
+ *   vStepTask    优先级 2 —— 每 20ms 读 MPU6050 三轴加速度并计步
  *   vDisplayTask 优先级 1 —— 用 GB2312 点阵字库在 LCD 上显示温湿度、时间与个人信息
  *   vTouchTask   优先级 1 —— 检测 XPT2046 触摸，触摸屏幕切换页面（等同 K1）
  */
@@ -26,6 +27,8 @@
 #include "bsp_lcd_text.h"
 #include "bsp_touch.h"
 #include "bsp_wallpaper.h"
+#include "bsp_mpu6050.h"
+#include "bsp_pedometer.h"
 
 /* ===== 个人信息（改成你自己的即可，支持中文） ===== */
 #define DISPLAY_NAME    "\xE5\xBC\xA0\xE5\x86\x89"
@@ -62,8 +65,11 @@ static volatile uint8_t s_dht_valid;
 /* LCD 当前显示页面：0 = 温湿度/时间/步数，1 = 姓名/班级/学号 */
 static volatile uint8_t s_page;
 
-/* 第一屏步数暂未接入采集硬件，先预留显示位置并显示占位符 */
+/* 未检测到 MPU6050 时的步数占位符 */
 #define STEP_PLACEHOLDER  "--"
+
+/* MPU6050 在线并完成一次有效读取后置 1；显示任务据此显示步数或 "--" */
+static volatile uint8_t s_step_available;
 
 /* 第二屏（个人信息页）固定文字颜色：洋红色，与第一屏的配色区分开 */
 #define INFO_PAGE_COLOR   LCD_COL_MAGENTA
@@ -194,6 +200,20 @@ static void TimeSync_HandleLine(const char *line)
         return;
     }
 
+    if (strcmp(line, "STEPS?") == 0)
+    {
+        sprintf(msg, "STEPS: %lu\r\n", (unsigned long)BSP_Pedometer_GetSteps());
+        BSP_USART_SendString(msg);
+        return;
+    }
+
+    if (strcmp(line, "STEPS=0") == 0)
+    {
+        BSP_Pedometer_Reset();
+        BSP_USART_SendString("STEPS OK: 0\r\n");
+        return;
+    }
+
     if (strncmp(line, "TIME=", 5U) != 0)
     {
         return;   /* 其他串口文本忽略，不影响 DHT11 上报 */
@@ -277,8 +297,76 @@ static void vTimeSyncTask(void *pv)
     }
 }
 
+/* 计步任务：MPU6050 每 20ms 采样一次（50Hz），计步结果由显示任务读取。
+ * 传感器未连接/读取失败时每 1s 重试，屏幕步数显示 "--"；恢复后自动继续计步。 */
+#define STEP_SAMPLE_MS   20U
+#define STEP_FAIL_LIMIT  20U
+
+static void vStepTask(void *pv)
+{
+    int16_t ax, ay, az;
+    uint8_t ready = 0U;
+    uint8_t warned = 0U;
+    uint8_t fail_count = 0U;
+    uint32_t now_ms;
+    TickType_t last_wake;
+    char msg[64];
+
+    for (;;)
+    {
+        if (ready == 0U)
+        {
+            s_step_available = 0U;
+            if (MPU6050_Init() != 0U)
+            {
+                ready = 1U;
+                fail_count = 0U;
+                warned = 0U;
+                sprintf(msg, "MPU6050 OK: ID=0x%02X, steps=%lu\r\n",
+                        (unsigned int)MPU6050_GetDeviceId(),
+                        (unsigned long)BSP_Pedometer_GetSteps());
+                BSP_USART_SendString(msg);
+                last_wake = xTaskGetTickCount();
+            }
+            else
+            {
+                if (warned == 0U)
+                {
+                    BSP_USART_SendString("MPU6050 not found (SCL=PB6 SDA=PB7)\r\n");
+                    warned = 1U;
+                }
+                vTaskDelay(pdMS_TO_TICKS(1000));
+                continue;
+            }
+        }
+
+        if (MPU6050_ReadAccel(&ax, &ay, &az) != 0U)
+        {
+            now_ms = (uint32_t)xTaskGetTickCount() * (uint32_t)portTICK_PERIOD_MS;
+            (void)BSP_Pedometer_Update(ax, ay, az, now_ms);
+            fail_count = 0U;
+            s_step_available = 1U;
+        }
+        else
+        {
+            if (fail_count < 255U)
+            {
+                fail_count++;
+            }
+            if (fail_count >= STEP_FAIL_LIMIT)
+            {
+                ready = 0U;
+                s_step_available = 0U;
+                warned = 0U;
+            }
+        }
+
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(STEP_SAMPLE_MS));
+    }
+}
+
 /* 显示任务：直接用点阵字库绘制（不依赖 emWin）
- *   页面 0：DHT11 温湿度 + 时间/日期 + 步数（暂为占位符）
+ *   页面 0：DHT11 温湿度 + 时间/日期 + 步数
  *   页面 1：姓名 / 班级 / 学号
  * 每按一次 K1 在两个页面之间切换。 */
 static void vDisplayTask(void *pv)
@@ -288,6 +376,7 @@ static void vDisplayTask(void *pv)
     char prev_h[16] = "";
     char prev_tm[16] = "";
     char prev_dt[16] = "";
+    char prev_step[16] = "";
     int16_t t, h;
     uint16_t year;
     uint8_t month, day, hour, minute, second;
@@ -307,6 +396,7 @@ static void vDisplayTask(void *pv)
             prev_h[0] = '\0';
             prev_tm[0] = '\0';
             prev_dt[0] = '\0';
+            prev_step[0] = '\0';
 
             BSP_Wallpaper_Show(page);
 
@@ -321,9 +411,8 @@ static void vDisplayTask(void *pv)
                 LCD_Text_DispString(16, 257, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
                 LCD_Text_DispString(16, 275, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
 
-                /* 步数显示区（当前无计步传感器，先显示占位符） */
+                /* 步数显示区：数值在下面刷新代码中动态更新 */
                 LCD_Text_DispString(16, 293, "\xE6\xAD\xA5\xE6\x95\xB0\xEF\xBC\x9A", LCD_COL_YELLOW, WP_TIME_BG1);
-                LCD_Text_DispString(64, 293, STEP_PLACEHOLDER, LCD_COL_GREEN, WP_TIME_BG1);
             }
             else
             {
@@ -343,7 +432,7 @@ static void vDisplayTask(void *pv)
             }
         }
 
-        /* 页面 0 才需要刷新温湿度与时间/日期（步数占位符在切页时已画好） */
+        /* 页面 0 才需要刷新温湿度、时间/日期与步数 */
         if (page == 0)
         {
             if (s_dht_valid)
@@ -394,6 +483,21 @@ static void vDisplayTask(void *pv)
                 LCD_Text_FillRect(64, 275, 104, 16, WP_TIME_BG1);
                 LCD_Text_DispString(64, 275, buf, LCD_COL_GRAY, WP_TIME_BG1);
             }
+
+            if (s_step_available != 0U)
+            {
+                sprintf(buf, "%lu", (unsigned long)BSP_Pedometer_GetSteps());
+            }
+            else
+            {
+                strcpy(buf, STEP_PLACEHOLDER);
+            }
+            if (strcmp(buf, prev_step) != 0)
+            {
+                strcpy(prev_step, buf);
+                LCD_Text_FillRect(64, 293, 150, 16, WP_TIME_BG1);
+                LCD_Text_DispString(64, 293, buf, LCD_COL_GREEN, WP_TIME_BG1);
+            }
         }
 
         vTaskDelay(pdMS_TO_TICKS(200));
@@ -437,6 +541,7 @@ void App_Init(void)
     BSP_USART_Init();
     DHT11_Init();
     BSP_RTC_Init();
+    BSP_Pedometer_Init();
     ILI9341_Init();          /* 初始化 LCD 并读取控制器 ID */
     BSP_Touch_Init();        /* XPT2046 触摸引脚：PD13/PE0/PE2/PE3/PE4 */
     {
@@ -453,8 +558,9 @@ void App_Init(void)
     xTaskCreate(vBeepTask, "beep", configMINIMAL_STACK_SIZE * 2, NULL, 2, NULL);
     xTaskCreate(vDht11Task, "dht", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
     xTaskCreate(vTimeSyncTask, "time", configMINIMAL_STACK_SIZE * 3, NULL, 1, NULL);
+    xTaskCreate(vStepTask, "step", configMINIMAL_STACK_SIZE * 4, NULL, 2, NULL);
     xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
     xTaskCreate(vTouchTask, "touch", configMINIMAL_STACK_SIZE * 2, NULL, 1, NULL);
 
-    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page TimeSync=UART\r\n");
+    BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page Steps=MPU6050 TimeSync=UART\r\n");
 }

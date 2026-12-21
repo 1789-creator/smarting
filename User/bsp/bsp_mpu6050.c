@@ -1,0 +1,347 @@
+/**
+ * @file    bsp_mpu6050.c
+ * @brief   MPU6050 六轴传感器加速度计驱动（软件 I2C，不使用 STM32 硬件 I2C 外设）
+ *
+ * 接线（与工程约定的 I2C1 引脚一致）：
+ *   VCC -> 3.3V
+ *   GND -> GND
+ *   SCL -> PB6
+ *   SDA -> PB7
+ * 模块 AD0=0 时 7 位地址为 0x68；驱动也会自动探测 AD0=1 的 0x69。
+ * PB6/PB7 上已有 AT24C02 的 4.7k 上拉电阻，MPU6050 与 EEPROM 共用总线。
+ *
+ * 配置：加速度计 ±4g（8192 LSB/g）、DLPF 约 44Hz、内部采样率 100Hz；
+ * 任务每 20ms 读取一次三轴加速度原始值。
+ */
+#include "bsp_mpu6050.h"
+
+#define MPU6050_SCL_PORT    GPIOB
+#define MPU6050_SCL_PIN     GPIO_Pin_6
+#define MPU6050_SDA_PORT    GPIOB
+#define MPU6050_SDA_PIN     GPIO_Pin_7
+#define MPU6050_GPIO_RCC    RCC_APB2Periph_GPIOB
+
+#define MPU6050_SCL_HIGH()  GPIO_SetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN)
+#define MPU6050_SCL_LOW()   GPIO_ResetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN)
+#define MPU6050_SDA_HIGH()  GPIO_SetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
+#define MPU6050_SDA_LOW()   GPIO_ResetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
+#define MPU6050_SDA_READ()  GPIO_ReadInputDataBit(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
+
+/* MPU6050 寄存器 */
+#define MPU6050_REG_SMPLRT_DIV      0x19U
+#define MPU6050_REG_CONFIG          0x1AU
+#define MPU6050_REG_GYRO_CONFIG     0x1BU
+#define MPU6050_REG_ACCEL_CONFIG    0x1CU
+#define MPU6050_REG_ACCEL_XOUT_H    0x3BU
+#define MPU6050_REG_INT_ENABLE      0x38U
+#define MPU6050_REG_PWR_MGMT_1      0x6BU
+#define MPU6050_REG_WHO_AM_I        0x75U
+
+/* 7 位 I2C 地址：AD0 接地 0x68，AD0 接高 0x69 */
+#define MPU6050_ADDR_LOW    0x68U
+#define MPU6050_ADDR_HIGH   0x69U
+
+static uint8_t s_mpu6050_addr = 0U;
+static uint8_t s_mpu6050_id = 0U;
+
+/* 软件 I2C 半周期延时：约 3~4us，SCL 约 130kHz，适合杜邦线连接 */
+static void MPU6050_I2C_Delay(void)
+{
+    volatile uint8_t i;
+    for (i = 0U; i < 45U; i++)
+    {
+        __NOP();
+    }
+}
+
+static void MPU6050_I2C_Start(void)
+{
+    MPU6050_SDA_HIGH();
+    MPU6050_SCL_HIGH();
+    MPU6050_I2C_Delay();
+
+    MPU6050_SDA_LOW();       /* SCL 高时 SDA 下降沿：起始信号 */
+    MPU6050_I2C_Delay();
+    MPU6050_SCL_LOW();
+    MPU6050_I2C_Delay();
+}
+
+static void MPU6050_I2C_Stop(void)
+{
+    MPU6050_SDA_LOW();
+    MPU6050_I2C_Delay();
+    MPU6050_SCL_HIGH();
+    MPU6050_I2C_Delay();
+    MPU6050_SDA_HIGH();      /* SCL 高时 SDA 上升沿：停止信号 */
+    MPU6050_I2C_Delay();
+}
+
+/* 发送一个字节，返回 1 表示收到从机 ACK，0 表示 NACK */
+static uint8_t MPU6050_I2C_WriteByte(uint8_t data)
+{
+    uint8_t i;
+    uint8_t ack;
+
+    for (i = 0U; i < 8U; i++)
+    {
+        if ((data & 0x80U) != 0U)
+        {
+            MPU6050_SDA_HIGH();
+        }
+        else
+        {
+            MPU6050_SDA_LOW();
+        }
+        data = (uint8_t)(data << 1);
+        MPU6050_I2C_Delay();
+        MPU6050_SCL_HIGH();
+        MPU6050_I2C_Delay();
+        MPU6050_SCL_LOW();
+        MPU6050_I2C_Delay();
+    }
+
+    /* 第 9 个时钟：释放 SDA，读取从机的 ACK（低电平有效） */
+    MPU6050_SDA_HIGH();
+    MPU6050_I2C_Delay();
+    MPU6050_SCL_HIGH();
+    MPU6050_I2C_Delay();
+    ack = (MPU6050_SDA_READ() == Bit_RESET) ? 1U : 0U;
+    MPU6050_SCL_LOW();
+    MPU6050_I2C_Delay();
+
+    return ack;
+}
+
+/* 读取一个字节；send_ack=1 时读完后给从机 ACK，最后一个字节传 0 发 NACK */
+static uint8_t MPU6050_I2C_ReadByte(uint8_t send_ack)
+{
+    uint8_t i;
+    uint8_t data = 0U;
+
+    MPU6050_SDA_HIGH();      /* 释放 SDA，由从机驱动 */
+    for (i = 0U; i < 8U; i++)
+    {
+        MPU6050_I2C_Delay();
+        MPU6050_SCL_HIGH();
+        MPU6050_I2C_Delay();
+        data = (uint8_t)(data << 1);
+        if (MPU6050_SDA_READ() == Bit_SET)
+        {
+            data |= 1U;
+        }
+        MPU6050_SCL_LOW();
+        MPU6050_I2C_Delay();
+    }
+
+    if (send_ack != 0U)
+    {
+        MPU6050_SDA_LOW();
+    }
+    else
+    {
+        MPU6050_SDA_HIGH();
+    }
+    MPU6050_I2C_Delay();
+    MPU6050_SCL_HIGH();
+    MPU6050_I2C_Delay();
+    MPU6050_SCL_LOW();
+    MPU6050_I2C_Delay();
+    MPU6050_SDA_HIGH();
+
+    return data;
+}
+
+static uint8_t MPU6050_WriteReg(uint8_t reg, uint8_t value)
+{
+    uint8_t ok;
+
+    if (s_mpu6050_addr == 0U)
+    {
+        return 0U;
+    }
+
+    MPU6050_I2C_Start();
+    ok = MPU6050_I2C_WriteByte((uint8_t)(s_mpu6050_addr << 1));
+    if (ok != 0U)
+    {
+        ok = MPU6050_I2C_WriteByte(reg);
+    }
+    if (ok != 0U)
+    {
+        ok = MPU6050_I2C_WriteByte(value);
+    }
+    MPU6050_I2C_Stop();
+
+    return ok;
+}
+
+static uint8_t MPU6050_ReadRegs(uint8_t reg, uint8_t *buf, uint8_t len)
+{
+    uint8_t i;
+    uint8_t ok;
+
+    if (s_mpu6050_addr == 0U)
+    {
+        return 0U;
+    }
+
+    MPU6050_I2C_Start();
+    ok = MPU6050_I2C_WriteByte((uint8_t)(s_mpu6050_addr << 1));
+    if (ok != 0U)
+    {
+        ok = MPU6050_I2C_WriteByte(reg);
+    }
+    if (ok == 0U)
+    {
+        MPU6050_I2C_Stop();
+        return 0U;
+    }
+
+    MPU6050_I2C_Start();     /* 重复起始，切换为读方向 */
+    ok = MPU6050_I2C_WriteByte((uint8_t)((s_mpu6050_addr << 1) | 0x01U));
+    if (ok == 0U)
+    {
+        MPU6050_I2C_Stop();
+        return 0U;
+    }
+
+    for (i = 0U; i < len; i++)
+    {
+        buf[i] = MPU6050_I2C_ReadByte((i + 1U < len) ? 1U : 0U);
+    }
+    MPU6050_I2C_Stop();
+
+    return 1U;
+}
+
+static uint8_t MPU6050_Probe(uint8_t addr)
+{
+    uint8_t id = 0U;
+
+    s_mpu6050_addr = addr;
+    if (MPU6050_ReadRegs(MPU6050_REG_WHO_AM_I, &id, 1U) == 0U)
+    {
+        s_mpu6050_addr = 0U;
+        return 0U;
+    }
+
+    /* 常见兼容 ID：MPU6050=0x68，部分国产兼容芯片为 0x69/0x70/0x71/0x72/0x98 */
+    if ((id == 0x68U) || (id == 0x69U) || (id == 0x70U) || (id == 0x71U) ||
+        (id == 0x72U) || (id == 0x98U))
+    {
+        s_mpu6050_id = id;
+        return 1U;
+    }
+
+    s_mpu6050_addr = 0U;
+    return 0U;
+}
+
+/* 若 MCU 在 I2C 传输中途复位，从机可能拉低 SDA；发最多 9 个 SCL 时钟释放总线 */
+static void MPU6050_I2C_BusRecover(void)
+{
+    uint8_t i;
+
+    MPU6050_SDA_HIGH();
+    MPU6050_SCL_HIGH();
+    MPU6050_I2C_Delay();
+
+    for (i = 0U; (i < 9U) && (MPU6050_SDA_READ() == Bit_RESET); i++)
+    {
+        MPU6050_SCL_LOW();
+        MPU6050_I2C_Delay();
+        MPU6050_SCL_HIGH();
+        MPU6050_I2C_Delay();
+    }
+    MPU6050_I2C_Stop();
+}
+
+/* 上电后等待模块内部时钟稳定（约 20ms） */
+static void MPU6050_StartupDelay(void)
+{
+    volatile uint32_t i;
+    for (i = 0UL; i < 180000UL; i++)
+    {
+        __NOP();
+    }
+}
+
+/* 初始化 PB6/PB7 为开漏输出，探测并配置 MPU6050；成功返回 1 */
+uint8_t MPU6050_Init(void)
+{
+    GPIO_InitTypeDef gpio;
+
+    s_mpu6050_addr = 0U;
+    s_mpu6050_id = 0U;
+
+    RCC_APB2PeriphClockCmd(MPU6050_GPIO_RCC, ENABLE);
+
+    /* 先把引脚置高（开漏释放），再切为开漏输出 */
+    GPIO_SetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN);
+    GPIO_SetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN);
+    gpio.GPIO_Pin = MPU6050_SCL_PIN | MPU6050_SDA_PIN;
+    gpio.GPIO_Mode = GPIO_Mode_Out_OD;
+    gpio.GPIO_Speed = GPIO_Speed_50MHz;
+    GPIO_Init(MPU6050_SCL_PORT, &gpio);
+    MPU6050_I2C_Delay();
+    MPU6050_I2C_BusRecover();
+
+    if (MPU6050_Probe(MPU6050_ADDR_LOW) == 0U)
+    {
+        if (MPU6050_Probe(MPU6050_ADDR_HIGH) == 0U)
+        {
+            return 0U;
+        }
+    }
+
+    /* 退出睡眠，选择 PLL(X axis gyro) 作为时钟源 */
+    if (MPU6050_WriteReg(MPU6050_REG_PWR_MGMT_1, 0x01U) == 0U)
+    {
+        return 0U;
+    }
+    MPU6050_StartupDelay();
+
+    /* 采样率 = 1kHz/(1+9) = 100Hz；DLPF_CFG=3（加速度约 44Hz 带宽） */
+    if (MPU6050_WriteReg(MPU6050_REG_SMPLRT_DIV, 0x09U) == 0U)
+    {
+        return 0U;
+    }
+    if (MPU6050_WriteReg(MPU6050_REG_CONFIG, 0x03U) == 0U)
+    {
+        return 0U;
+    }
+    if (MPU6050_WriteReg(MPU6050_REG_GYRO_CONFIG, 0x00U) == 0U)
+    {
+        return 0U;
+    }
+    /* AFS_SEL=1 -> 加速度计量程 ±4g，灵敏度 8192 LSB/g */
+    if (MPU6050_WriteReg(MPU6050_REG_ACCEL_CONFIG, 0x08U) == 0U)
+    {
+        return 0U;
+    }
+    (void)MPU6050_WriteReg(MPU6050_REG_INT_ENABLE, 0x00U);
+
+    return 1U;
+}
+
+uint8_t MPU6050_GetDeviceId(void)
+{
+    return s_mpu6050_id;
+}
+
+/* 读取三轴加速度原始值（有符号 16 位，±4g 时 8192 LSB/g）；成功返回 1 */
+uint8_t MPU6050_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az)
+{
+    uint8_t buf[6];
+
+    if (MPU6050_ReadRegs(MPU6050_REG_ACCEL_XOUT_H, buf, 6U) == 0U)
+    {
+        return 0U;
+    }
+
+    *ax = (int16_t)(((uint16_t)buf[0] << 8) | buf[1]);
+    *ay = (int16_t)(((uint16_t)buf[2] << 8) | buf[3]);
+    *az = (int16_t)(((uint16_t)buf[4] << 8) | buf[5]);
+
+    return 1U;
+}

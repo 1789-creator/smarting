@@ -1,0 +1,174 @@
+/**
+ * @file    bsp_pedometer.c
+ * @brief   MPU6050 加速度计步：加速度模长高通 → 迟滞阈值 → 峰值计步
+ *
+ * 算法（50Hz 采样，MPU6050 ±4g，8192 LSB/g）：
+ *   1. mag = sqrt(ax^2 + ay^2 + az^2)，与安装方向无关，静止时约为 1g；
+ *   2. 用一阶低通（alpha=1/64）估计重力基线，dyn = mag - gravity；
+ *   3. dyn 回落到 LOWER 以下后重新“上膛”，dyn 再次超过 UPPER 且
+ *      距离上一步 >= 250ms 时步数 +1；阈值带迟滞，避免一次步伐反复计数；
+ *   4. 步数保存在 RTC 备份寄存器 BKP_DR4/DR5 中，复位/重新上电
+ *      （VBAT 有纽扣电池供电时）不会丢失。
+ *
+ * 阈值可通过下面的宏按实际佩戴方式微调。
+ */
+#include "bsp_pedometer.h"
+
+/* dyn 单位是加速度原始码值：8192 = 1g */
+#define PEDOMETER_UPPER_RAW      1100L   /* 约 0.134g：触发一步的最小动态峰值 */
+#define PEDOMETER_LOWER_RAW      300L    /* 约 0.037g：低于此值后重新允许触发 */
+#define PEDOMETER_GRAVITY_SHIFT  6U      /* 重力基线低通 alpha = 1/(1<<6) = 1/64 */
+#define PEDOMETER_MIN_INTERVAL   250UL   /* 最大步频 4 步/秒，防抖 */
+#define PEDOMETER_GAP_RESET_MS   200UL   /* 采样中断超过 200ms，重置滤波器 */
+
+/* 备份域寄存器：DR1~DR3 已被 RTC 使用 */
+#define PEDOMETER_BKP_STEPS_L    BKP_DR4
+#define PEDOMETER_BKP_STEPS_H    BKP_DR5
+#define PEDOMETER_BKP_MAGIC      BKP_DR6
+#define PEDOMETER_BKP_MAGIC_VAL  0x5A3CU
+
+static uint32_t s_steps = 0UL;
+static int32_t  s_gravity = 0L;
+static uint32_t s_last_sample_ms = 0UL;
+static uint32_t s_last_step_ms = 0UL;
+static uint8_t  s_has_sample = 0U;
+static uint8_t  s_armed = 0U;
+
+/* 整数开方（floor），避免在 Cortex-M3 上引入浮点运算 sqrtf */
+static uint32_t Pedometer_Isqrt(uint32_t n)
+{
+    uint32_t res = 0UL;
+    uint32_t bit = 1UL << 30;
+
+    while (bit > n)
+    {
+        bit >>= 2;
+    }
+    while (bit != 0UL)
+    {
+        if (n >= (res + bit))
+        {
+            n -= (res + bit);
+            res = (res >> 1) + bit;
+        }
+        else
+        {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return res;
+}
+
+static void Pedometer_SaveSteps(void)
+{
+    BKP_WriteBackupRegister(PEDOMETER_BKP_STEPS_L, (uint16_t)(s_steps & 0xFFFFUL));
+    BKP_WriteBackupRegister(PEDOMETER_BKP_STEPS_H, (uint16_t)((s_steps >> 16) & 0xFFFFUL));
+    BKP_WriteBackupRegister(PEDOMETER_BKP_MAGIC, PEDOMETER_BKP_MAGIC_VAL);
+}
+
+/* 上电调用一次：从备份域恢复上次步数（首次运行为 0） */
+void BSP_Pedometer_Init(void)
+{
+    uint32_t saved;
+
+    RCC_APB1PeriphClockCmd(RCC_APB1Periph_PWR | RCC_APB1Periph_BKP, ENABLE);
+    PWR_BackupAccessCmd(ENABLE);
+
+    if (BKP_ReadBackupRegister(PEDOMETER_BKP_MAGIC) == PEDOMETER_BKP_MAGIC_VAL)
+    {
+        saved = ((uint32_t)BKP_ReadBackupRegister(PEDOMETER_BKP_STEPS_H) << 16) |
+                (uint32_t)BKP_ReadBackupRegister(PEDOMETER_BKP_STEPS_L);
+        /* 简单合理性检查，避免备份域未初始化时的大数 */
+        if (saved <= 100000000UL)
+        {
+            s_steps = saved;
+        }
+        else
+        {
+            s_steps = 0UL;
+            Pedometer_SaveSteps();
+        }
+    }
+    else
+    {
+        s_steps = 0UL;
+        Pedometer_SaveSteps();
+    }
+
+    s_gravity = 0L;
+    s_last_sample_ms = 0UL;
+    s_last_step_ms = 0UL;
+    s_has_sample = 0U;
+    s_armed = 0U;
+}
+
+/* 每个采样点调用一次（now_ms 来自 FreeRTOS tick，单位 ms），返回最新步数 */
+uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms)
+{
+    uint32_t mag;
+    uint32_t ux, uy, uz;
+    int32_t  gravity;
+    int32_t  dyn;
+    int32_t  ax32 = (int32_t)ax;
+    int32_t  ay32 = (int32_t)ay;
+    int32_t  az32 = (int32_t)az;
+
+    /* ±4g 量程下 |a| <= 32768。先取绝对值并缩小 2 倍再平方，
+     * 平方和最大 3*16384^2 = 805M < 2^32，不会溢出；
+     * 整数开方后再乘回 2，得到加速度模长（单位：原始码值）。 */
+    ux = (uint32_t)(ax32 < 0 ? -ax32 : ax32) >> 1;
+    uy = (uint32_t)(ay32 < 0 ? -ay32 : ay32) >> 1;
+    uz = (uint32_t)(az32 < 0 ? -az32 : az32) >> 1;
+    mag = Pedometer_Isqrt((ux * ux) + (uy * uy) + (uz * uz)) * 2UL;
+
+    if ((s_has_sample == 0U) ||
+        ((now_ms - s_last_sample_ms) > PEDOMETER_GAP_RESET_MS))
+    {
+        /* 第一帧或采样中断过久：用当前模长重新估计重力，不计数 */
+        s_gravity = (int32_t)mag;
+        s_last_sample_ms = now_ms;
+        s_last_step_ms = now_ms;
+        s_has_sample = 1U;
+        s_armed = 1U;
+        return s_steps;
+    }
+
+    gravity = s_gravity;
+    gravity += ((int32_t)mag - gravity) >> PEDOMETER_GRAVITY_SHIFT;
+    s_gravity = gravity;
+
+    dyn = (int32_t)mag - gravity;
+
+    if (dyn < PEDOMETER_LOWER_RAW)
+    {
+        s_armed = 1U;   /* 回到波谷，允许计下一步 */
+    }
+    else if ((s_armed != 0U) && (dyn > PEDOMETER_UPPER_RAW))
+    {
+        if ((now_ms - s_last_step_ms) >= PEDOMETER_MIN_INTERVAL)
+        {
+            s_steps++;
+            s_last_step_ms = now_ms;
+            s_armed = 0U;   /* 必须回落到 LOWER 以下后才可再次触发 */
+            Pedometer_SaveSteps();
+        }
+    }
+
+    s_last_sample_ms = now_ms;
+    return s_steps;
+}
+
+uint32_t BSP_Pedometer_GetSteps(void)
+{
+    return s_steps;
+}
+
+/* 清零步数（串口命令 STEPS=0 会调用），同时保存到备份寄存器 */
+void BSP_Pedometer_Reset(void)
+{
+    s_steps = 0UL;
+    s_last_step_ms = s_last_sample_ms;
+    s_armed = 1U;
+    Pedometer_SaveSteps();
+}
