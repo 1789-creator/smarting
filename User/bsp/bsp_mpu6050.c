@@ -7,6 +7,7 @@
  *   GND -> GND
  *   SCL -> PB6
  *   SDA -> PB7
+ * 如果 SCL/SDA 接反，初始化时会自动交换 PB6/PB7 的角色再探测一次。
  * 模块 AD0=0 时 7 位地址为 0x68；驱动也会自动探测 AD0=1 的 0x69。
  * PB6/PB7 上已有 AT24C02 的 4.7k 上拉电阻，MPU6050 与 EEPROM 共用总线。
  *
@@ -15,17 +16,16 @@
  */
 #include "bsp_mpu6050.h"
 
-#define MPU6050_SCL_PORT    GPIOB
-#define MPU6050_SCL_PIN     GPIO_Pin_6
-#define MPU6050_SDA_PORT    GPIOB
-#define MPU6050_SDA_PIN     GPIO_Pin_7
+#define MPU6050_I2C_PORT    GPIOB
+#define MPU6050_SCL_PIN     GPIO_Pin_6   /* 默认 SCL=PB6 */
+#define MPU6050_SDA_PIN     GPIO_Pin_7   /* 默认 SDA=PB7 */
 #define MPU6050_GPIO_RCC    RCC_APB2Periph_GPIOB
 
-#define MPU6050_SCL_HIGH()  GPIO_SetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN)
-#define MPU6050_SCL_LOW()   GPIO_ResetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN)
-#define MPU6050_SDA_HIGH()  GPIO_SetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
-#define MPU6050_SDA_LOW()   GPIO_ResetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
-#define MPU6050_SDA_READ()  GPIO_ReadInputDataBit(MPU6050_SDA_PORT, MPU6050_SDA_PIN)
+#define MPU6050_SCL_HIGH()  GPIO_SetBits(MPU6050_I2C_PORT, s_mpu6050_scl_pin)
+#define MPU6050_SCL_LOW()   GPIO_ResetBits(MPU6050_I2C_PORT, s_mpu6050_scl_pin)
+#define MPU6050_SDA_HIGH()  GPIO_SetBits(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
+#define MPU6050_SDA_LOW()   GPIO_ResetBits(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
+#define MPU6050_SDA_READ()  GPIO_ReadInputDataBit(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
 
 /* MPU6050 寄存器 */
 #define MPU6050_REG_SMPLRT_DIV      0x19U
@@ -43,6 +43,8 @@
 
 static uint8_t s_mpu6050_addr = 0U;
 static uint8_t s_mpu6050_id = 0U;
+static uint16_t s_mpu6050_scl_pin = MPU6050_SCL_PIN;
+static uint16_t s_mpu6050_sda_pin = MPU6050_SDA_PIN;
 
 /* 软件 I2C 半周期延时：约 3~4us，SCL 约 130kHz，适合杜邦线连接 */
 static void MPU6050_I2C_Delay(void)
@@ -237,6 +239,20 @@ static uint8_t MPU6050_Probe(uint8_t addr)
     return 0U;
 }
 
+/* 先探测 AD0=0 的 0x68，再探测 AD0=1 的 0x69 */
+static uint8_t MPU6050_ProbeAddresses(void)
+{
+    if (MPU6050_Probe(MPU6050_ADDR_LOW) != 0U)
+    {
+        return 1U;
+    }
+    if (MPU6050_Probe(MPU6050_ADDR_HIGH) != 0U)
+    {
+        return 1U;
+    }
+    return 0U;
+}
+
 /* 若 MCU 在 I2C 传输中途复位，从机可能拉低 SDA；发最多 9 个 SCL 时钟释放总线 */
 static void MPU6050_I2C_BusRecover(void)
 {
@@ -275,22 +291,28 @@ uint8_t MPU6050_Init(void)
 
     s_mpu6050_addr = 0U;
     s_mpu6050_id = 0U;
+    s_mpu6050_scl_pin = MPU6050_SCL_PIN;
+    s_mpu6050_sda_pin = MPU6050_SDA_PIN;
 
     RCC_APB2PeriphClockCmd(MPU6050_GPIO_RCC, ENABLE);
 
     /* 先把引脚置高（开漏释放），再切为开漏输出 */
-    GPIO_SetBits(MPU6050_SCL_PORT, MPU6050_SCL_PIN);
-    GPIO_SetBits(MPU6050_SDA_PORT, MPU6050_SDA_PIN);
+    GPIO_SetBits(MPU6050_I2C_PORT, MPU6050_SCL_PIN | MPU6050_SDA_PIN);
     gpio.GPIO_Pin = MPU6050_SCL_PIN | MPU6050_SDA_PIN;
     gpio.GPIO_Mode = GPIO_Mode_Out_OD;
     gpio.GPIO_Speed = GPIO_Speed_50MHz;
-    GPIO_Init(MPU6050_SCL_PORT, &gpio);
+    GPIO_Init(MPU6050_I2C_PORT, &gpio);
     MPU6050_I2C_Delay();
     MPU6050_I2C_BusRecover();
 
-    if (MPU6050_Probe(MPU6050_ADDR_LOW) == 0U)
+    if (MPU6050_ProbeAddresses() == 0U)
     {
-        if (MPU6050_Probe(MPU6050_ADDR_HIGH) == 0U)
+        /* 兼容 SCL/SDA 与 PB6/PB7 接反的情况：交换两个引脚角色后再试 */
+        s_mpu6050_scl_pin = MPU6050_SDA_PIN;
+        s_mpu6050_sda_pin = MPU6050_SCL_PIN;
+        MPU6050_I2C_Delay();
+        MPU6050_I2C_BusRecover();
+        if (MPU6050_ProbeAddresses() == 0U)
         {
             return 0U;
         }

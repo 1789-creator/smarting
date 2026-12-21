@@ -3,8 +3,10 @@
  * @brief   MPU6050 晃动计步：晃动一次记一步，静止后才允许下一次
  *
  * 算法（50Hz 采样，MPU6050 ±4g，8192 LSB/g）：
- *   1. mag = sqrt(ax^2 + ay^2 + az^2)，与安装方向无关，静止时约为 1g；
- *   2. 用一阶低通（alpha=1/64）估计重力基线，dyn = mag - gravity；
+ *   1. 三轴分别用一阶低通（alpha=1/64）估计重力分量 gx/gy/gz，
+ *      线性加速度 dx=ax-gx、dy=ay-gy、dz=az-gz；
+ *   2. dyn = sqrt(dx^2 + dy^2 + dz^2)，与安装方向无关，
+ *      无论上下、左右还是前后晃都能检测到（不再只看合加速度大小）；
  *   3. 准备好后 dyn 超过 SHAKE 阈值就记一步，并立即锁定计数；
  *      必须连续静止 REST_MS（600ms）后才重新允许下一次晃动；
  *      因此一次晃动过程中的多个加速度峰只会计为一步；
@@ -18,8 +20,8 @@
 #include "bsp_pedometer.h"
 
 /* dyn 单位是加速度原始码值：8192 = 1g */
-#define PEDOMETER_SHAKE_RAW      1300L   /* 约 0.159g：晃动触发阈值（可按手感调高/调低） */
-#define PEDOMETER_REST_RAW       500L    /* 约 0.061g：动态分量在此范围内视为静止 */
+#define PEDOMETER_SHAKE_RAW      1000L   /* 约 0.122g：线性加速度峰值触发阈值（可按手感调整） */
+#define PEDOMETER_REST_RAW       400L    /* 约 0.049g：线性加速度幅值低于此值视为静止 */
 #define PEDOMETER_REST_MS        600UL   /* 连续静止 600ms 才允许下一次晃动计步 */
 #define PEDOMETER_GRAVITY_SHIFT  6U      /* 重力基线低通 alpha = 1/(1<<6) = 1/64 */
 #define PEDOMETER_GAP_RESET_MS   200UL   /* 采样中断超过 200ms，重置滤波器 */
@@ -33,7 +35,9 @@
 #define PEDOMETER_DAY_CHECK_MS   1000UL    /* 每 1 秒检查一次是否跨天 */
 
 static volatile uint32_t s_steps = 0UL;
-static int32_t  s_gravity = 0L;
+static int32_t  s_gx = 0L;
+static int32_t  s_gy = 0L;
+static int32_t  s_gz = 0L;
 static uint32_t s_last_sample_ms = 0UL;
 static uint32_t s_rest_start_ms = 0UL;
 static uint32_t s_last_day_check_ms = 0UL;
@@ -116,7 +120,9 @@ void BSP_Pedometer_Init(void)
     s_day_index = today;
     Pedometer_SaveSteps();   /* 同时写入新版本 magic 与当天日期 */
 
-    s_gravity = 0L;
+    s_gx = 0L;
+    s_gy = 0L;
+    s_gz = 0L;
     s_last_sample_ms = 0UL;
     s_rest_start_ms = 0UL;
     s_last_day_check_ms = 0UL;
@@ -128,13 +134,12 @@ void BSP_Pedometer_Init(void)
 /* 每个采样点调用一次（now_ms 来自 FreeRTOS tick，单位 ms），返回最新步数 */
 uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_ms)
 {
-    uint32_t mag;
+    uint32_t dyn;
     uint32_t ux, uy, uz;
-    int32_t  gravity;
-    int32_t  dyn;
     int32_t  ax32 = (int32_t)ax;
     int32_t  ay32 = (int32_t)ay;
     int32_t  az32 = (int32_t)az;
+    int32_t  dx, dy, dz;
     uint16_t today;
 
     /* 自动按天统计：每秒检查一次 RTC 日期，过了零点立即从 0 开始重新计步 */
@@ -152,19 +157,13 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
         }
     }
 
-    /* ±4g 量程下 |a| <= 32768。先取绝对值并缩小 2 倍再平方，
-     * 平方和最大 3*16384^2 = 805M < 2^32，不会溢出；
-     * 整数开方后再乘回 2，得到加速度模长（单位：原始码值）。 */
-    ux = (uint32_t)(ax32 < 0 ? -ax32 : ax32) >> 1;
-    uy = (uint32_t)(ay32 < 0 ? -ay32 : ay32) >> 1;
-    uz = (uint32_t)(az32 < 0 ? -az32 : az32) >> 1;
-    mag = Pedometer_Isqrt((ux * ux) + (uy * uy) + (uz * uz)) * 2UL;
-
     if ((s_has_sample == 0U) ||
         ((now_ms - s_last_sample_ms) > PEDOMETER_GAP_RESET_MS))
     {
-        /* 第一帧或采样中断过久：用当前模长重新估计重力，不计数 */
-        s_gravity = (int32_t)mag;
+        /* 第一帧或采样中断过久：用当前三轴读数重新估计重力，不计数 */
+        s_gx = ax32;
+        s_gy = ay32;
+        s_gz = az32;
         s_last_sample_ms = now_ms;
         s_rest_start_ms = now_ms;
         s_has_sample = 1U;
@@ -173,13 +172,24 @@ uint32_t BSP_Pedometer_Update(int16_t ax, int16_t ay, int16_t az, uint32_t now_m
         return s_steps;
     }
 
-    gravity = s_gravity;
-    gravity += ((int32_t)mag - gravity) >> PEDOMETER_GRAVITY_SHIFT;
-    s_gravity = gravity;
+    /* 逐轴跟踪重力分量，再求三轴线性加速度的合幅值 */
+    s_gx += (ax32 - s_gx) >> PEDOMETER_GRAVITY_SHIFT;
+    s_gy += (ay32 - s_gy) >> PEDOMETER_GRAVITY_SHIFT;
+    s_gz += (az32 - s_gz) >> PEDOMETER_GRAVITY_SHIFT;
 
-    dyn = (int32_t)mag - gravity;
+    dx = ax32 - s_gx;
+    dy = ay32 - s_gy;
+    dz = az32 - s_gz;
 
-    if ((dyn > -PEDOMETER_REST_RAW) && (dyn < PEDOMETER_REST_RAW))
+    /* 三轴差值最大约 ±65535。取绝对值并缩小 2 倍再平方，
+     * 平方和最大 3*32767^2 = 3.22e9 < 2^32，不会溢出；
+     * 整数开方后再乘回 2，得到线性加速度幅值（单位：原始码值）。 */
+    ux = (uint32_t)(dx < 0 ? -dx : dx) >> 1;
+    uy = (uint32_t)(dy < 0 ? -dy : dy) >> 1;
+    uz = (uint32_t)(dz < 0 ? -dz : dz) >> 1;
+    dyn = Pedometer_Isqrt((ux * ux) + (uy * uy) + (uz * uz)) * 2UL;
+
+    if (dyn < PEDOMETER_REST_RAW)
     {
         if (s_resting == 0U)
         {
