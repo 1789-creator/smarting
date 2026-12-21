@@ -10,5 +10,6 @@
 uint8_t MPU6050_Init(void);
 uint8_t MPU6050_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az);
 uint8_t MPU6050_GetDeviceId(void);
+uint8_t MPU6050_GetBusLines(void);
 
 #endif /* __BSP_MPU6050_H */

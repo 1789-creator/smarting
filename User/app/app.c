@@ -316,6 +316,8 @@ static void vStepTask(void *pv)
     uint8_t ready = 0U;
     uint8_t warned = 0U;
     uint8_t fail_count = 0U;
+    uint8_t mpu_id;
+    uint8_t bus_lines;
     uint32_t now_ms;
     TickType_t last_wake;
     char msg[64];
@@ -342,7 +344,19 @@ static void vStepTask(void *pv)
             {
                 if (warned == 0U)
                 {
-                    BSP_USART_SendString("MPU6050 not found (SCL=PB6 SDA=PB7)\r\n");
+                    mpu_id = MPU6050_GetDeviceId();
+                    if (mpu_id != 0U)
+                    {
+                        sprintf(msg, "MPU6050 config failed (ID=0x%02X)\r\n", (unsigned int)mpu_id);
+                    }
+                    else
+                    {
+                        bus_lines = MPU6050_GetBusLines();
+                        sprintf(msg, "MPU6050 no ACK (PB6=%u PB7=%u)\r\n",
+                                (unsigned int)((bus_lines >> 1) & 1U),
+                                (unsigned int)(bus_lines & 1U));
+                    }
+                    BSP_USART_SendString(msg);
                     warned = 1U;
                 }
                 vTaskDelay(pdMS_TO_TICKS(1000));

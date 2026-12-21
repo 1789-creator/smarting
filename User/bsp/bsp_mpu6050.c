@@ -46,11 +46,11 @@ static uint8_t s_mpu6050_id = 0U;
 static uint16_t s_mpu6050_scl_pin = MPU6050_SCL_PIN;
 static uint16_t s_mpu6050_sda_pin = MPU6050_SDA_PIN;
 
-/* 软件 I2C 半周期延时：约 3~4us，SCL 约 130kHz，适合杜邦线连接 */
+/* 软件 I2C 半周期延时：约 7~8us，SCL 约 60kHz，杜邦线较长时也更稳定 */
 static void MPU6050_I2C_Delay(void)
 {
     volatile uint8_t i;
-    for (i = 0U; i < 45U; i++)
+    for (i = 0U; i < 90U; i++)
     {
         __NOP();
     }
@@ -227,9 +227,10 @@ static uint8_t MPU6050_Probe(uint8_t addr)
         return 0U;
     }
 
-    /* 常见兼容 ID：MPU6050=0x68，部分国产兼容芯片为 0x69/0x70/0x71/0x72/0x98 */
-    if ((id == 0x68U) || (id == 0x69U) || (id == 0x70U) || (id == 0x71U) ||
-        (id == 0x72U) || (id == 0x98U))
+    /* 能应答且不是全 0/全 1 就视为 MPU6050 兼容芯片。
+     * 常见 ID 有 0x68/0x69/0x70/0x71/0x72/0x73/0x74/0x98，
+     * 部分国产兼容片 ID 不同，这里不再只认固定列表。 */
+    if ((id != 0x00U) && (id != 0xFFU))
     {
         s_mpu6050_id = id;
         return 1U;
@@ -351,6 +352,22 @@ uint8_t MPU6050_Init(void)
 uint8_t MPU6050_GetDeviceId(void)
 {
     return s_mpu6050_id;
+}
+
+/* 调试用：返回 PB6/PB7 两条线的实际电平，bit1=PB6，bit0=PB7（1=高电平） */
+uint8_t MPU6050_GetBusLines(void)
+{
+    uint8_t lines = 0U;
+
+    if (GPIO_ReadInputDataBit(MPU6050_I2C_PORT, MPU6050_SCL_PIN) == Bit_SET)
+    {
+        lines |= 2U;
+    }
+    if (GPIO_ReadInputDataBit(MPU6050_I2C_PORT, MPU6050_SDA_PIN) == Bit_SET)
+    {
+        lines |= 1U;
+    }
+    return lines;
 }
 
 /* 读取三轴加速度原始值（有符号 16 位，±4g 时 8192 LSB/g）；成功返回 1 */
