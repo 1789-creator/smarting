@@ -227,17 +227,10 @@ static uint8_t MPU6050_Probe(uint8_t addr)
         return 0U;
     }
 
-    /* 能应答且不是全 0/全 1 就视为 MPU6050 兼容芯片。
-     * 常见 ID 有 0x68/0x69/0x70/0x71/0x72/0x73/0x74/0x98，
-     * 部分国产兼容片 ID 不同，这里不再只认固定列表。 */
-    if ((id != 0x00U) && (id != 0xFFU))
-    {
-        s_mpu6050_id = id;
-        return 1U;
-    }
-
-    s_mpu6050_addr = 0U;
-    return 0U;
+    /* 有 ACK 就说明芯片在线，直接接受它的 ID。
+     * 不再用固定 WHO_AM_I 列表卡死，兼容不同批次的国产 MPU6050。 */
+    s_mpu6050_id = id;
+    return 1U;
 }
 
 /* 先探测 AD0=0 的 0x68，再探测 AD0=1 的 0x69 */
@@ -315,6 +308,9 @@ uint8_t MPU6050_Init(void)
         MPU6050_I2C_BusRecover();
         if (MPU6050_ProbeAddresses() == 0U)
         {
+            /* 两次都没找到：恢复默认角色，方便后续用正常 SCL/SDA 方向扫描总线 */
+            s_mpu6050_scl_pin = MPU6050_SCL_PIN;
+            s_mpu6050_sda_pin = MPU6050_SDA_PIN;
             return 0U;
         }
     }
@@ -354,6 +350,12 @@ uint8_t MPU6050_GetDeviceId(void)
     return s_mpu6050_id;
 }
 
+/* 最近一次初始化中芯片是否应答过（用于区分“没应答”和“应答后配置失败”） */
+uint8_t MPU6050_IsPresent(void)
+{
+    return (s_mpu6050_addr != 0U) ? 1U : 0U;
+}
+
 /* 调试用：返回 PB6/PB7 两条线的实际电平，bit1=PB6，bit0=PB7（1=高电平） */
 uint8_t MPU6050_GetBusLines(void)
 {
@@ -368,6 +370,33 @@ uint8_t MPU6050_GetBusLines(void)
         lines |= 1U;
     }
     return lines;
+}
+
+/* 调试用：扫描 7 位 I2C 地址 0x08~0x77，记录前 max_count 个有 ACK 的地址 */
+uint8_t MPU6050_ScanBus(uint8_t *addr_list, uint8_t max_count)
+{
+    uint8_t addr;
+    uint8_t count = 0U;
+    uint8_t saved_addr = s_mpu6050_addr;
+
+    for (addr = 0x08U; addr <= 0x77U; addr++)
+    {
+        s_mpu6050_addr = addr;
+        MPU6050_I2C_Start();
+        if (MPU6050_I2C_WriteByte((uint8_t)(addr << 1)) != 0U)
+        {
+            if (count < max_count)
+            {
+                addr_list[count] = addr;
+                count++;
+            }
+        }
+        MPU6050_I2C_Stop();
+        MPU6050_I2C_Delay();
+    }
+    s_mpu6050_addr = saved_addr;
+
+    return count;
 }
 
 /* 读取三轴加速度原始值（有符号 16 位，±4g 时 8192 LSB/g）；成功返回 1 */
