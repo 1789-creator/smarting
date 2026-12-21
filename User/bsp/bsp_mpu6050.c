@@ -253,6 +253,8 @@ static void MPU6050_I2C_BusRecover(void)
         MPU6050_SCL_HIGH();
         MPU6050_I2C_Delay();
     }
+    MPU6050_SCL_LOW();       /* I2C_Stop 要求从 SCL 低电平开始，避免误发起始信号 */
+    MPU6050_I2C_Delay();
     MPU6050_I2C_Stop();
 }
 

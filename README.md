@@ -69,7 +69,7 @@
 ## 编译
 
 1. 用 Keil µVision5 打开 `MDK-ARM\DHT11.uvprojx`；
-2. 按 F7 编译，生成 `Output\DHT15.hex`（工程 OutputName 为 DHT15）；
+2. 按 F7 编译，生成 `Output\<OutputName>.hex`（当前工程 OutputName 为 `DHT17`，即 `Output\DHT17.hex`）；
 3. 用 J-Link 下载（F8）或 FlyMcu 串口 ISP 烧录。
 
 ## 时间同步（与电脑本地时间一致）

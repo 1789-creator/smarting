@@ -86,6 +86,8 @@ static void vLedTask(void *pv)
 {
     uint8_t color;
 
+    (void)pv;
+
     for (;;)
     {
         /* 阻塞等待 K1 按下 */
@@ -115,6 +117,8 @@ static void vLedTask(void *pv)
 static void vBeepTask(void *pv)
 {
     uint32_t i;
+
+    (void)pv;
 
     for (;;)
     {
@@ -148,6 +152,8 @@ static void vDht11Task(void *pv)
     uint8_t hi, hd, ti, td;
     uint8_t r;
     char msg[48];
+
+    (void)pv;
 
     for (;;)
     {
@@ -267,6 +273,8 @@ static void vTimeSyncTask(void *pv)
     uint8_t len = 0U;
     int ch;
 
+    (void)pv;
+
     for (;;)
     {
         while ((ch = BSP_USART_ReadByte()) >= 0)
@@ -311,6 +319,8 @@ static void vStepTask(void *pv)
     uint32_t now_ms;
     TickType_t last_wake;
     char msg[64];
+
+    (void)pv;
 
     for (;;)
     {
@@ -383,6 +393,8 @@ static void vDisplayTask(void *pv)
     uint8_t page;
     uint8_t drawn = 0xFF;
     uint16_t info_color = INFO_PAGE_COLOR;
+
+    (void)pv;
 
     for (;;)
     {
@@ -509,6 +521,8 @@ static void vTouchTask(void *pv)
 {
     uint8_t down_count = 0;
     uint8_t toggled = 0;
+
+    (void)pv;
 
     for (;;)
     {

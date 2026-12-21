@@ -31,7 +31,7 @@
 #define PEDOMETER_BKP_MAGIC_VAL  0x5A3DU   /* v2：增加自动日切所需的日期记录 */
 #define PEDOMETER_DAY_CHECK_MS   1000UL    /* 每 1 秒检查一次是否跨天 */
 
-static uint32_t s_steps = 0UL;
+static volatile uint32_t s_steps = 0UL;
 static int32_t  s_gravity = 0L;
 static uint32_t s_last_sample_ms = 0UL;
 static uint32_t s_last_step_ms = 0UL;
@@ -202,9 +202,15 @@ uint32_t BSP_Pedometer_GetSteps(void)
 /* 清零步数（串口命令 STEPS=0 会调用），同时保存到备份寄存器 */
 void BSP_Pedometer_Reset(void)
 {
+    uint32_t primask = __get_PRIMASK();
+
+    /* 串口命令任务调用本函数时，步数采样的高优先级任务可能被节拍唤醒；
+     * 短暂关中断，保证清零、日期和备份寄存器是一次完整操作。 */
+    __disable_irq();
     s_steps = 0UL;
     s_day_index = Pedometer_CurrentDay();
     s_last_step_ms = s_last_sample_ms;
     s_armed = 1U;
     Pedometer_SaveSteps();
+    __set_PRIMASK(primask);
 }
