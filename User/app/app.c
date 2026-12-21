@@ -331,6 +331,7 @@ static void vStepTask(void *pv)
     uint8_t fail_count = 0U;
     uint8_t mpu_id;
     uint8_t bus_lines;
+    uint8_t alt_lines;
     uint8_t scan_count;
     uint8_t scan_addrs[4];
     uint8_t i;
@@ -370,9 +371,12 @@ static void vStepTask(void *pv)
                     else
                     {
                         bus_lines = MPU6050_GetBusLines();
-                        sprintf(msg, "MPU6050 no ACK (PB6=%u PB7=%u)\r\n",
+                        alt_lines = MPU6050_GetAltBusLines();
+                        sprintf(msg, "MPU6050 no ACK (PB6=%u PB7=%u PB12=%u PB13=%u)\r\n",
                                 (unsigned int)((bus_lines >> 1) & 1U),
-                                (unsigned int)(bus_lines & 1U));
+                                (unsigned int)(bus_lines & 1U),
+                                (unsigned int)((alt_lines >> 1) & 1U),
+                                (unsigned int)(alt_lines & 1U));
                         BSP_USART_SendString(msg);
 
                         /* 扫描总线上有应答的地址：0x50 是板载 EEPROM，

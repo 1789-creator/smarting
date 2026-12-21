@@ -28,6 +28,7 @@
 #define MPU6050_SCL_LOW()   GPIO_ResetBits(MPU6050_I2C_PORT, s_mpu6050_scl_pin)
 #define MPU6050_SDA_HIGH()  GPIO_SetBits(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
 #define MPU6050_SDA_LOW()   GPIO_ResetBits(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
+#define MPU6050_SCL_READ()  GPIO_ReadInputDataBit(MPU6050_I2C_PORT, s_mpu6050_scl_pin)
 #define MPU6050_SDA_READ()  GPIO_ReadInputDataBit(MPU6050_I2C_PORT, s_mpu6050_sda_pin)
 
 /* MPU6050 寄存器 */
@@ -233,8 +234,13 @@ static uint8_t MPU6050_Probe(uint8_t addr)
         return 0U;
     }
 
-    /* 有 ACK 就说明芯片在线，直接接受它的 ID。
-     * 不再用固定 WHO_AM_I 列表卡死，兼容不同批次的国产 MPU6050。 */
+    /* 必须读到有效的 WHO_AM_I，不能只凭 ACK 判断：
+     * 没有上拉的悬空总线可能被读成低电平，看起来像“所有地址都 ACK、ID=0x00”。 */
+    if ((id == 0x00U) || (id == 0xFFU))
+    {
+        s_mpu6050_addr = 0U;
+        return 0U;
+    }
     s_mpu6050_id = id;
     return 1U;
 }
@@ -318,6 +324,14 @@ uint8_t MPU6050_Init(void)
             gpio.GPIO_Speed = GPIO_Speed_50MHz;
             GPIO_Init(MPU6050_I2C_PORT, &gpio);
             MPU6050_I2C_Delay();
+
+            /* 总线空闲时 SCL、SDA 必须都为高电平才继续探测；
+             * PB12/PB13 等备选脚没有板载上拉，悬空时会读到低电平，
+             * 如果不先检查就会误判成“有 ACK、ID=0x00”。 */
+            if ((MPU6050_SCL_READ() != Bit_SET) || (MPU6050_SDA_READ() != Bit_SET))
+            {
+                continue;
+            }
             MPU6050_I2C_BusRecover();
 
             s_mpu6050_addr = 0U;
@@ -393,6 +407,22 @@ uint8_t MPU6050_GetBusLines(void)
         lines |= 2U;
     }
     if (GPIO_ReadInputDataBit(MPU6050_I2C_PORT, MPU6050_SDA_PIN) == Bit_SET)
+    {
+        lines |= 1U;
+    }
+    return lines;
+}
+
+/* 调试用：返回备选 PB12/PB13 两条线的实际电平，bit1=PB12，bit0=PB13（1=高电平） */
+uint8_t MPU6050_GetAltBusLines(void)
+{
+    uint8_t lines = 0U;
+
+    if (GPIO_ReadInputDataBit(MPU6050_I2C_PORT, MPU6050_ALT_SCL_PIN) == Bit_SET)
+    {
+        lines |= 2U;
+    }
+    if (GPIO_ReadInputDataBit(MPU6050_I2C_PORT, MPU6050_ALT_SDA_PIN) == Bit_SET)
     {
         lines |= 1U;
     }
