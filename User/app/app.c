@@ -24,6 +24,7 @@
 #include "bsp_ili9341_lcd.h"
 #include "bsp_lcd_text.h"
 #include "bsp_touch.h"
+#include "bsp_wallpaper.h"
 
 /* ===== 个人信息（改成你自己的即可，支持中文） ===== */
 #define DISPLAY_NAME    "\xE5\xBC\xA0\xE5\x86\x89"
@@ -62,6 +63,13 @@ static volatile uint8_t s_page;
 
 /* 第二屏（个人信息页）固定文字颜色：洋红色，与第一屏的配色区分开 */
 #define INFO_PAGE_COLOR   LCD_COL_MAGENTA
+
+/* 壁纸里烘焙好的卡片底色（与 Tools/gen_wallpaper.py 中的颜色一致，文字底色必须相同） */
+#define WP_TITLE_BG1   0x10C5   /* 第一屏标题条 */
+#define WP_CARD_BG1    0x1927   /* 第一屏温度/湿度卡片 */
+#define WP_TIME_BG1    0x10C4   /* 第一屏时间/日期卡片 */
+#define WP_TITLE_BG2   0x1885   /* 第二屏标题条 */
+#define WP_BAR_BG2     0x20A6   /* 第二屏姓名/班级/学号条 */
 
 /* 七色灯任务：等 K1 按下开灯，500ms 循环变色，再按 K1 关灯 */
 static void vLedTask(void *pv)
@@ -171,13 +179,13 @@ static void vDisplayTask(void *pv)
     uint8_t month, day, hour, minute, second;
     uint8_t page;
     uint8_t drawn = 0xFF;
-    uint16_t info_color = LCD_COL_WHITE;
+    uint16_t info_color = INFO_PAGE_COLOR;
 
     for (;;)
     {
         page = s_page;
 
-        /* 页面发生变化时，重画该页的固定内容 */
+        /* 页面发生变化时，重画该页：先铺整屏壁纸，再叠加文字 */
         if (page != drawn)
         {
             drawn = page;
@@ -185,37 +193,35 @@ static void vDisplayTask(void *pv)
             prev_h[0] = '\0';
             prev_tm[0] = '\0';
             prev_dt[0] = '\0';
-            LCD_Text_FillRect(0, 0, 240, 320, LCD_COL_BLACK);
+
+            BSP_Wallpaper_Show(page);
 
             if (page == 0)
             {
-                /* 页面 0：温湿度 + 时间/日期 */
-                LCD_Text_DispString(50, 8, "DHT11 \xE6\xB8\xA9\xE6\xB9\xBF\xE5\xBA\xA6\xE7\x9B\x91\xE6\xB5\x8B", LCD_COL_WHITE, LCD_COL_BLACK);
+                /* 页面 0：标题 + 温度/湿度卡片 + 时间/日期卡片（位置对应壁纸里烘焙的卡片） */
+                LCD_Text_DispString(26, 13, "\x44\x48\x54\x31\x31\x20\xE6\xB8\xA9\xE6\xB9\xBF\xE5\xBA\xA6\xE7\x9B\x91\xE6\xB5\x8B", LCD_COL_WHITE, WP_TITLE_BG1);
 
-                LCD_Text_DispString(10, 50, "\xE6\xB8\xA9\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_YELLOW, LCD_COL_BLACK);
-                LCD_Text_DispString(10, 90, "\xE6\xB9\xBF\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_GREEN, LCD_COL_BLACK);
-                LCD_Text_DispString(10, 140, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, LCD_COL_BLACK);
-                LCD_Text_DispString(10, 180, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, LCD_COL_BLACK);
+                LCD_Text_DispString(26, 202, "\xE6\xB8\xA9\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_YELLOW, WP_CARD_BG1);
+                LCD_Text_DispString(142, 202, "\xE6\xB9\xBF\xE5\xBA\xA6\xEF\xBC\x9A", LCD_COL_GREEN, WP_CARD_BG1);
 
-                LCD_Text_DispString(10, 270, "K1 \xE5\x88\x87\xE6\x8D\xA2\xE9\xA1\xB5\xE9\x9D\xA2", LCD_COL_WHITE, LCD_COL_BLACK);
+                LCD_Text_DispString(16, 268, "\xE6\x97\xB6\xE9\x97\xB4\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
+                LCD_Text_DispString(16, 288, "\xE6\x97\xA5\xE6\x9C\x9F\xEF\xBC\x9A", LCD_COL_CYAN, WP_TIME_BG1);
             }
             else
             {
                 /* 页面 1：姓名 / 班级 / 学号，固定用洋红色（与第一屏不同） */
                 info_color = INFO_PAGE_COLOR;
 
-                LCD_Text_DispString(88, 20, "\xE5\xAD\xA6\xE7\x94\x9F\xE4\xBF\xA1\xE6\x81\xAF", info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(26, 13, "\xE5\xAD\xA6\xE7\x94\x9F\xE4\xBF\xA1\xE6\x81\xAF", info_color, WP_TITLE_BG2);
 
-                LCD_Text_DispString(10, 80, "\xE5\xA7\x93\xE5\x90\x8D\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 80, DISPLAY_NAME, info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(26, 205, "\xE5\xA7\x93\xE5\x90\x8D\xEF\xBC\x9A", info_color, WP_BAR_BG2);
+                LCD_Text_DispString(74, 205, DISPLAY_NAME, info_color, WP_BAR_BG2);
 
-                LCD_Text_DispString(10, 130, "\xE7\x8F\xAD\xE7\xBA\xA7\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 130, DISPLAY_CLASS, info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(26, 247, "\xE7\x8F\xAD\xE7\xBA\xA7\xEF\xBC\x9A", info_color, WP_BAR_BG2);
+                LCD_Text_DispString(74, 247, DISPLAY_CLASS, info_color, WP_BAR_BG2);
 
-                LCD_Text_DispString(10, 180, "\xE5\xAD\xA6\xE5\x8F\xB7\xEF\xBC\x9A", info_color, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 180, DISPLAY_ID, info_color, LCD_COL_BLACK);
-
-                LCD_Text_DispString(10, 270, "K1 \xE5\x88\x87\xE6\x8D\xA2\xE9\xA1\xB5\xE9\x9D\xA2", info_color, LCD_COL_BLACK);
+                LCD_Text_DispString(26, 289, "\xE5\xAD\xA6\xE5\x8F\xB7\xEF\xBC\x9A", info_color, WP_BAR_BG2);
+                LCD_Text_DispString(74, 289, DISPLAY_ID, info_color, WP_BAR_BG2);
             }
         }
 
@@ -225,17 +231,17 @@ static void vDisplayTask(void *pv)
             if (s_dht_valid)
             {
                 t = s_temp10;
-                sprintf(buf, "%d.%d\xE2\x84\x83", (int)(t / 10), (int)(t % 10));
+                sprintf(buf, "\x25\x64\x2E\x25\x64\xE2\x84\x83", (int)(t / 10), (int)(t % 10));
             }
             else
             {
-                sprintf(buf, "--.-\xE2\x84\x83");
+                sprintf(buf, "\x2D\x2D\x2E\x2D\xE2\x84\x83");
             }
             if (strcmp(buf, prev_t) != 0)
             {
                 strcpy(prev_t, buf);
-                LCD_Text_FillRect(58, 50, 170, 16, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 50, buf, LCD_COL_ORANGE, LCD_COL_BLACK);
+                LCD_Text_FillRect(26, 228, 62, 16, WP_CARD_BG1);
+                LCD_Text_DispString(26, 228, buf, LCD_COL_ORANGE, WP_CARD_BG1);
             }
 
             if (s_dht_valid)
@@ -250,8 +256,8 @@ static void vDisplayTask(void *pv)
             if (strcmp(buf, prev_h) != 0)
             {
                 strcpy(prev_h, buf);
-                LCD_Text_FillRect(58, 90, 170, 16, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 90, buf, LCD_COL_GREEN, LCD_COL_BLACK);
+                LCD_Text_FillRect(142, 228, 62, 16, WP_CARD_BG1);
+                LCD_Text_DispString(142, 228, buf, LCD_COL_GREEN, WP_CARD_BG1);
             }
 
             BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
@@ -259,16 +265,16 @@ static void vDisplayTask(void *pv)
             if (strcmp(buf, prev_tm) != 0)
             {
                 strcpy(prev_tm, buf);
-                LCD_Text_FillRect(58, 140, 170, 16, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 140, buf, LCD_COL_WHITE, LCD_COL_BLACK);
+                LCD_Text_FillRect(64, 268, 84, 16, WP_TIME_BG1);
+                LCD_Text_DispString(64, 268, buf, LCD_COL_WHITE, WP_TIME_BG1);
             }
 
             sprintf(buf, "%04d-%02d-%02d", year, month, day);
             if (strcmp(buf, prev_dt) != 0)
             {
                 strcpy(prev_dt, buf);
-                LCD_Text_FillRect(58, 180, 170, 16, LCD_COL_BLACK);
-                LCD_Text_DispString(58, 180, buf, LCD_COL_GRAY, LCD_COL_BLACK);
+                LCD_Text_FillRect(64, 288, 104, 16, WP_TIME_BG1);
+                LCD_Text_DispString(64, 288, buf, LCD_COL_GRAY, WP_TIME_BG1);
             }
         }
 
@@ -315,7 +321,6 @@ void App_Init(void)
     BSP_RTC_Init();
     ILI9341_Init();          /* 初始化 LCD 并读取控制器 ID */
     BSP_Touch_Init();        /* XPT2046 触摸引脚：PD13/PE0/PE2/PE3/PE4 */
-    ILI9341_FillScreen(0xF800);   /* 上电自检：全屏刷红 */
     {
         char lcdmsg[32];
         sprintf(lcdmsg, "LCD ID: 0x%04X\r\n", lcdid);
