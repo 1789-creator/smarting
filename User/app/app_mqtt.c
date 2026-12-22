@@ -201,7 +201,7 @@ static void vMqttTask(void *pv)
             continue;
         }
         MQTT_Log("MQTT: WiFi OK, opening TCP...\r\n");
-        if (ESP8266_OpenTcpTransparent(MQTT_BROKER_HOST, MQTT_BROKER_PORT) == 0U)
+        if (ESP8266_OpenTcpTransparent(MQTT_BROKER_HOST, MQTT_BROKER_PORT, MQTT_USE_TLS) == 0U)
         {
             MQTT_Log("MQTT: TCP connect failed\r\n");
             ESP8266_ResetModule();

@@ -10,7 +10,7 @@
 void     ESP8266_Init(void);
 void     ESP8266_ResetModule(void);
 uint8_t  ESP8266_JoinWiFi(const char *ssid, const char *password);
-uint8_t  ESP8266_OpenTcpTransparent(const char *host, uint16_t port);
+uint8_t  ESP8266_OpenTcpTransparent(const char *host, uint16_t port, uint8_t use_tls);
 uint32_t ESP8266_SendRaw(const uint8_t *data, uint16_t len);
 int      ESP8266_ReadRawByte(uint32_t timeout_ms);
 void     ESP8266_FlushRx(void);

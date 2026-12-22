@@ -110,12 +110,14 @@
 #define MQTT_WIFI_PASSWORD      "WiFi密码"
 #define MQTT_BROKER_HOST        "broker.emqx.io"    /* 可换成自己的 Broker */
 #define MQTT_BROKER_PORT        1883U
+#define MQTT_USE_TLS            0U                   /* TLS 服务器改为 1，端口通常 8883 */
 #define MQTT_TOPIC_PREFIX       "smarting/249051191072"
 #define MQTT_PUBLISH_PERIOD_MS  5000UL
 ```
 
 - `MQTT_WIFI_SSID` 留空时固件只打印 `MQTT disabled: set WiFi SSID/password...`，不会启动联网，原有测温湿度/计步/校时功能不受影响。
-- 默认 Broker 是公网测试服务器 `broker.emqx.io:1883`；用于正式项目请换自己的私有 Broker，并修改 `MQTT_TOPIC_PREFIX` 为唯一前缀。需要账号时填 `MQTT_USERNAME` / `MQTT_PASSWORD`。
+- 未配置时固件默认是公网测试服务器 `broker.emqx.io:1883`；本地当前 `mqtt_config.h` 已按登录的 EMQX Cloud Serverless 实例填好地址、TLS/8883 和认证信息（密码不写入文档，也不要把该文件推到公共仓库）。
+- EMQX Cloud Serverless 只提供 TLS 8883 / WSS 8084，需要 `MQTT_USE_TLS=1`。部分老版本 ESP8266 AT 固件不支持 SSL 透明传输；如果串口打印 `MQTT: TCP connect failed`，请更新 ESP8266 AT 固件，或者改用 PC 串口桥接（支持 TLS）。
 - 固件使用 MQTT 3.1.1、QoS 0、Clean Session、KeepAlive 60 秒；连接时带 Last Will（`<prefix>/status` = `offline`，retained），连接成功发布 `online`（retained）。
 - 编译烧录后串口（USART1）会打印 `MQTT: connecting WiFi...`、`MQTT: connected` 等进度。
 
@@ -147,7 +149,7 @@
 
 ### 4. 浏览器仪表盘
 
-直接用浏览器打开 [Tools/mqtt_dashboard.html](Tools/mqtt_dashboard.html)（需要联网加载 mqtt.js CDN）。连接地址默认 `wss://broker.emqx.io:8084/mqtt`，主题前缀默认与配置里一致；连接后可实时看温度、湿度、步数、设备时间和在线状态，并可点击按钮下发上表命令。
+直接用浏览器打开 [Tools/mqtt_dashboard.html](Tools/mqtt_dashboard.html)（需要联网加载 mqtt.js CDN）。默认连接地址已设为登录的 EMQX 实例 `wss://r991099f.ala.cn-hangzhou.emqxsl.cn:8084/mqtt`，主题前缀默认与配置里一致；连接后可实时看温度、湿度、步数、设备时间和在线状态，并可点击按钮下发上表命令。
 
 ### 5. ESP8266 硬件连接
 
@@ -164,7 +166,7 @@ pip install -r Tools\requirements-mqtt.txt
 python Tools\mqtt_serial_bridge.py --port COM5
 ```
 
-可用参数：`--broker`、`--broker-port`、`--prefix`、`--interval`、`--username`、`--password`。串口桥接模式只支持上表中通过 USART1 能完成的命令，PAGE 和 KEY 类命令请使用 ESP8266 固件直接连接。
+本地已写入 `Tools\mqtt_bridge_config.json`（被 `.gitignore` 忽略，含 Broker TLS/账号信息），脚本会自动读取它，默认使用 `wss` 同一实例的 TLS 端口 8883 并启用证书校验。可用参数：`--broker`、`--broker-port`、`--tls`、`--prefix`、`--interval`、`--username`、`--password`、`--config`。串口桥接模式只支持上表中通过 USART1 能完成的命令，PAGE 和 KEY 类命令请使用 ESP8266 固件直接连接。
 
 ## 计步（外接 MPU6050，晃动计步）
 

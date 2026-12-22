@@ -242,14 +242,10 @@ uint8_t ESP8266_JoinWiFi(const char *ssid, const char *password)
     {
         return 0U;
     }
-    if (ESP8266_Command("AT+CIPMODE=1", "OK", 1500U) == 0U)
-    {
-        return 0U;
-    }
     return 1U;
 }
 
-uint8_t ESP8266_OpenTcpTransparent(const char *host, uint16_t port)
+uint8_t ESP8266_OpenTcpTransparent(const char *host, uint16_t port, uint8_t use_tls)
 {
     char cmd[192];
     uint16_t n;
@@ -259,7 +255,27 @@ uint8_t ESP8266_OpenTcpTransparent(const char *host, uint16_t port)
     {
         return 0U;
     }
-    n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u", host, (unsigned int)port);
+    /* TCP 模式用透明传输；SSL 模式按 ESP8266 AT 的 SSL 方式建立连接。
+     * 注意：部分老版本 ESP8266 AT 固件不支持 SSL 透明传输，如果返回 ERROR，
+     * 请更新 ESP-AT 固件，或使用电脑端 Tools/mqtt_serial_bridge.py（TLS）。 */
+    if (use_tls != 0U)
+    {
+        if (ESP8266_Command("AT+CIPMODE=0", "OK", 1500U) == 0U)
+        {
+            return 0U;
+        }
+        (void)ESP8266_Command("AT+CIPSSLSIZE=4096", "OK", 1000U);
+        (void)ESP8266_Command("AT+CIPSSLCCONF=0", "OK", 1000U);
+        n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"SSL\",\"%s\",%u", host, (unsigned int)port);
+    }
+    else
+    {
+        if (ESP8266_Command("AT+CIPMODE=1", "OK", 1500U) == 0U)
+        {
+            return 0U;
+        }
+        n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u", host, (unsigned int)port);
+    }
     if (n >= sizeof(cmd))
     {
         return 0U;

@@ -22,3 +22,6 @@ MDK-ARM/DebugConfig/
 *.bak
 JLinkLog.txt
 JLinkSettings.ini
+
+# ===== 本地 MQTT 凭据（不要提交到公共仓库） =====
+Tools/mqtt_bridge_config.json

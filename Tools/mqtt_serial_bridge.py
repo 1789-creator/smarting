@@ -16,6 +16,7 @@ import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 try:
     import paho.mqtt.client as mqtt
@@ -64,6 +65,13 @@ class Bridge:
             c = mqtt.Client(client_id=client_id, protocol=mqtt.MQTTv311, clean_session=True)
         if self.args.username:
             c.username_pw_set(self.args.username, self.args.password or None)
+        if self.args.tls:
+            if self.args.ca_cert:
+                c.tls_set(ca_certs=self.args.ca_cert)
+            else:
+                c.tls_set()
+            if self.args.insecure:
+                c.tls_insecure_set(True)
         c.will_set(self.args.prefix + "/status", "offline", qos=0, retain=True)
         c.on_connect = self.on_connect
         c.on_disconnect = self.on_disconnect
@@ -233,16 +241,40 @@ class Bridge:
 def main():
     ap = argparse.ArgumentParser(description="smarting STM32 USART1 -> MQTT bridge")
     ap.add_argument("--port", default=None, help="COM port (default: auto-detect CH340)")
-    ap.add_argument("--baud", type=int, default=115200)
-    ap.add_argument("--broker", default="broker.emqx.io")
-    ap.add_argument("--broker-port", type=int, default=1883)
-    ap.add_argument("--prefix", default="smarting/249051191072")
-    ap.add_argument("--client-id", default="")
-    ap.add_argument("--device", default="smarting_249051191072")
-    ap.add_argument("--username", default="")
-    ap.add_argument("--password", default="")
-    ap.add_argument("--interval", type=float, default=5.0, help="telemetry publish period seconds")
+    ap.add_argument("--baud", type=int, default=None)
+    ap.add_argument("--broker", default=None)
+    ap.add_argument("--broker-port", type=int, default=None)
+    ap.add_argument("--tls", action="store_true", default=None, help="use TLS (EMQX Cloud Serverless port 8883)")
+    ap.add_argument("--ca-cert", default=None, help="optional CA certificate file")
+    ap.add_argument("--insecure", action="store_true", help="skip TLS certificate verification")
+    ap.add_argument("--prefix", default=None)
+    ap.add_argument("--client-id", default=None)
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--username", default=None)
+    ap.add_argument("--password", default=None)
+    ap.add_argument("--interval", type=float, default=None, help="telemetry publish period seconds")
+    ap.add_argument("--config", default=None, help="local JSON config (default Tools/mqtt_bridge_config.json)")
     args = ap.parse_args()
+    cfg_path = Path(args.config) if args.config else Path(__file__).with_name("mqtt_bridge_config.json")
+    cfg = {}
+    if cfg_path.exists():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            print("Config load failed:", exc)
+    defaults = {
+        "port": None, "baud": 115200, "broker": "broker.emqx.io", "broker_port": 1883,
+        "tls": False, "username": "", "password": "", "prefix": "smarting/249051191072",
+        "device": "smarting_249051191072", "interval": 5.0, "client_id": "",
+    }
+    for k, v in defaults.items():
+        cur = getattr(args, k, None)
+        if cur is None:
+            setattr(args, k, cfg.get(k, v))
+    args.tls = bool(args.tls)
+    args.interval = float(args.interval)
+    args.baud = int(args.baud)
+    args.broker_port = int(args.broker_port)
     Bridge(args).run()
 
 
