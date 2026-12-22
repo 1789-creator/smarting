@@ -232,7 +232,7 @@ static uint8_t App_ParseDateTime(const char *line, uint16_t *year,
 
 static void TimeSync_HandleLine(const char *line)
 {
-    char msg[64];
+    char msg[128];
     uint16_t year;
     uint8_t month, day, hour, minute, second;
 
@@ -241,6 +241,19 @@ static void TimeSync_HandleLine(const char *line)
         BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
         sprintf(msg, "TIME: %04d-%02d-%02d %02d:%02d:%02d\r\n",
                 (int)year, (int)month, (int)day, (int)hour, (int)minute, (int)second);
+        BSP_USART_SendString(msg);
+        return;
+    }
+
+    /* 计步调试：返回最近一次三轴原始值、动态幅值、armed/resting 与步数 */
+    if (strcmp(line, "PED?") == 0)
+    {
+        BSP_Pedometer_Debug_t ped;
+        BSP_Pedometer_GetDebug(&ped);
+        sprintf(msg, "PED: ax=%d ay=%d az=%d dyn=%lu arm=%u rest=%u steps=%lu\r\n",
+                (int)ped.ax, (int)ped.ay, (int)ped.az, (unsigned long)ped.dyn,
+                (unsigned int)ped.armed, (unsigned int)ped.resting,
+                (unsigned long)ped.steps);
         BSP_USART_SendString(msg);
         return;
     }
@@ -323,7 +336,7 @@ static void vTimeSyncTask(void *pv)
 /* 计步任务：MPU6050 每 20ms 采样一次（50Hz），晃一下单片机计一步，停稳后才能计下一步。
  * 传感器未连接/读取失败时每 1s 重试，屏幕步数显示 "--"；恢复后自动继续计步。 */
 #define STEP_SAMPLE_MS   20U
-#define STEP_FAIL_LIMIT  20U
+#define STEP_FAIL_LIMIT  5U
 
 static void vStepTask(void *pv)
 {
@@ -339,8 +352,10 @@ static void vStepTask(void *pv)
     uint8_t i;
     int pos;
     uint32_t now_ms;
+    uint32_t steps_before;
+    BSP_Pedometer_Debug_t ped;
     TickType_t last_wake;
-    char msg[64];
+    char msg[112];
 
     (void)pv;
 
@@ -358,6 +373,7 @@ static void vStepTask(void *pv)
                         (unsigned int)MPU6050_GetDeviceId(),
                         (unsigned long)BSP_Pedometer_GetSteps());
                 BSP_USART_SendString(msg);
+                vTaskDelay(pdMS_TO_TICKS(50));   /* 等模块内部数据稳定后再取第一个样本 */
                 last_wake = xTaskGetTickCount();
             }
             else
@@ -410,7 +426,16 @@ static void vStepTask(void *pv)
         if (MPU6050_ReadAccel(&ax, &ay, &az) != 0U)
         {
             now_ms = (uint32_t)xTaskGetTickCount() * (uint32_t)portTICK_PERIOD_MS;
+            steps_before = BSP_Pedometer_GetSteps();
             (void)BSP_Pedometer_Update(ax, ay, az, now_ms);
+            if (BSP_Pedometer_GetSteps() != steps_before)
+            {
+                BSP_Pedometer_GetDebug(&ped);
+                sprintf(msg, "STEP: %lu dyn=%lu ax=%d ay=%d az=%d\r\n",
+                        (unsigned long)ped.steps, (unsigned long)ped.dyn,
+                        (int)ped.ax, (int)ped.ay, (int)ped.az);
+                BSP_USART_SendString(msg);
+            }
             fail_count = 0U;
             s_step_available = 1U;
         }

@@ -456,8 +456,8 @@ uint8_t MPU6050_ScanBus(uint8_t *addr_list, uint8_t max_count)
     return count;
 }
 
-/* 读取三轴加速度原始值（有符号 16 位，±4g 时 8192 LSB/g）；成功返回 1 */
-uint8_t MPU6050_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az)
+/* 单次读取三轴加速度原始值（有符号 16 位，±4g 时 8192 LSB/g） */
+static uint8_t MPU6050_ReadAccelRaw(int16_t *ax, int16_t *ay, int16_t *az)
 {
     uint8_t buf[6];
 
@@ -469,6 +469,55 @@ uint8_t MPU6050_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az)
     *ax = (int16_t)(((uint16_t)buf[0] << 8) | buf[1]);
     *ay = (int16_t)(((uint16_t)buf[2] << 8) | buf[3]);
     *az = (int16_t)(((uint16_t)buf[4] << 8) | buf[5]);
+    return 1U;
+}
 
+/* 连续读两次并做合理性检查：晃动时杜邦线接触抖动会让 I2C 个别位读成 1，
+ * 出现全 0/全 FF 或单轴 0x3FFF 之类的坏样本。坏样本直接判失败，
+ * 由 vStepTask 在连续失败后重新初始化 MPU6050。 */
+uint8_t MPU6050_ReadAccel(int16_t *ax, int16_t *ay, int16_t *az)
+{
+    int16_t ax1, ay1, az1, ax2, ay2, az2;
+    int32_t dx, dy, dz;
+    uint32_t mag1;
+
+    if (MPU6050_ReadAccelRaw(&ax1, &ay1, &az1) == 0U)
+    {
+        return 0U;
+    }
+    if (((ax1 == 0) && (ay1 == 0) && (az1 == 0)) ||
+        ((ax1 == -1) && (ay1 == -1) && (az1 == -1)))
+    {
+        return 0U;
+    }
+    if (MPU6050_ReadAccelRaw(&ax2, &ay2, &az2) == 0U)
+    {
+        return 0U;
+    }
+    if (((ax2 == 0) && (ay2 == 0) && (az2 == 0)) ||
+        ((ax2 == -1) && (ay2 == -1) && (az2 == -1)))
+    {
+        return 0U;
+    }
+    dx = (int32_t)ax2 - (int32_t)ax1;
+    dy = (int32_t)ay2 - (int32_t)ay1;
+    dz = (int32_t)az2 - (int32_t)az1;
+    if ((dx > 4096L) || (dx < -4096L) || (dy > 4096L) || (dy < -4096L) ||
+        (dz > 4096L) || (dz < -4096L))
+    {
+        return 0U;
+    }
+    /* 静止总加速度约 1g=8192；手持晃动一般在 0.2g~5g 内，超范围当坏样本 */
+    mag1 = (uint32_t)((int32_t)ax2 * (int32_t)ax2) +
+           (uint32_t)((int32_t)ay2 * (int32_t)ay2) +
+           (uint32_t)((int32_t)az2 * (int32_t)az2);
+    if ((mag1 < 1500UL * 1500UL) || (mag1 > 56000UL * 56000UL))
+    {
+        return 0U;
+    }
+
+    *ax = ax2;
+    *ay = ay2;
+    *az = az2;
     return 1U;
 }
