@@ -513,6 +513,21 @@
               <FilePath>..\User\app\app.h</FilePath>
             </File>
             <File>
+              <FileName>app_mqtt.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\app\app_mqtt.c</FilePath>
+            </File>
+            <File>
+              <FileName>app_mqtt.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\app\app_mqtt.h</FilePath>
+            </File>
+            <File>
+              <FileName>mqtt_config.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\app\mqtt_config.h</FilePath>
+            </File>
+            <File>
               <FileName>bsp_dht11.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\User\bsp\bsp_dht11.c</FilePath>
@@ -561,6 +576,26 @@
               <FileName>bsp_usart.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\User\bsp\bsp_usart.h</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_esp8266.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\bsp\bsp_esp8266.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_esp8266.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\bsp\bsp_esp8266.h</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_mqtt.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\User\bsp\bsp_mqtt.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_mqtt.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\User\bsp\bsp_mqtt.h</FilePath>
             </File>
             <File>
               <FileName>bsp_rtc.c</FileName>

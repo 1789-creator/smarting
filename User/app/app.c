@@ -12,6 +12,7 @@
  *   vTouchTask   优先级 1 —— 检测 XPT2046 触摸，触摸屏幕切换页面（等同 K1）
  */
 #include "app.h"
+#include "app_mqtt.h"
 #include <stdio.h>
 #include <string.h>
 #include "FreeRTOS.h"
@@ -602,6 +603,136 @@ static void vTouchTask(void *pv)
     }
 }
 
+/* 读取当前设备状态，供 MQTT 任务打包上报 */
+void App_GetTelemetry(AppTelemetry_t *out)
+{
+    if (out == 0)
+    {
+        return;
+    }
+    out->dht_valid = s_dht_valid;
+    out->temp10 = s_temp10;
+    out->humi10 = s_humi10;
+    out->steps = BSP_Pedometer_GetSteps();
+    out->step_available = s_step_available;
+    out->page = s_page;
+    BSP_RTC_GetDateTime(&out->year, &out->month, &out->day,
+                        &out->hour, &out->minute, &out->second);
+}
+
+/* MQTT 远程命令处理（与串口命令独立，结果写入 reply 由 MQTT 任务发布） */
+uint8_t App_RemoteCommand(const char *cmd, char *reply, uint16_t reply_size)
+{
+    uint16_t year;
+    uint8_t month, day, hour, minute, second;
+    uint8_t tail;
+
+    if ((cmd == 0) || (reply == 0) || (reply_size == 0U))
+    {
+        return 0U;
+    }
+    reply[0] = '\0';
+
+    if (strcmp(cmd, "PING") == 0)
+    {
+        snprintf(reply, reply_size, "PONG");
+        return 1U;
+    }
+    if (strcmp(cmd, "STEPS?") == 0)
+    {
+        snprintf(reply, reply_size, "STEPS=%lu", (unsigned long)BSP_Pedometer_GetSteps());
+        return 1U;
+    }
+    if (strcmp(cmd, "STEPS=0") == 0)
+    {
+        BSP_Pedometer_Reset();
+        snprintf(reply, reply_size, "OK STEPS=0");
+        return 1U;
+    }
+    if (strcmp(cmd, "TIME?") == 0)
+    {
+        BSP_RTC_GetDateTime(&year, &month, &day, &hour, &minute, &second);
+        snprintf(reply, reply_size, "TIME=%04u-%02u-%02u %02u:%02u:%02u",
+                 (unsigned int)year, (unsigned int)month, (unsigned int)day,
+                 (unsigned int)hour, (unsigned int)minute, (unsigned int)second);
+        return 1U;
+    }
+    if (strcmp(cmd, "PAGE=0") == 0)
+    {
+        s_page = 0U;
+        snprintf(reply, reply_size, "OK PAGE=0");
+        return 1U;
+    }
+    if (strcmp(cmd, "PAGE=1") == 0)
+    {
+        s_page = 1U;
+        snprintf(reply, reply_size, "OK PAGE=1");
+        return 1U;
+    }
+    if (strcmp(cmd, "PAGE_TOGGLE") == 0)
+    {
+        s_page = (uint8_t)(s_page ^ 1U);
+        snprintf(reply, reply_size, "OK PAGE=%u", (unsigned int)s_page);
+        return 1U;
+    }
+    if ((strcmp(cmd, "KEY1") == 0) || (strcmp(cmd, "LED_TOGGLE") == 0))
+    {
+        if (s_k1_sem == 0)
+        {
+            return 0U;
+        }
+        (void)xSemaphoreGive(s_k1_sem);
+        snprintf(reply, reply_size, "OK KEY1");
+        return 1U;
+    }
+    if ((strcmp(cmd, "KEY2") == 0) || (strcmp(cmd, "BEEP_TOGGLE") == 0))
+    {
+        if (s_k2_sem == 0)
+        {
+            return 0U;
+        }
+        (void)xSemaphoreGive(s_k2_sem);
+        snprintf(reply, reply_size, "OK KEY2");
+        return 1U;
+    }
+    if (strncmp(cmd, "TIME=", 5U) == 0)
+    {
+        if (strlen(cmd) != 24U)
+        {
+            snprintf(reply, reply_size, "ERR TIME FORMAT");
+            return 0U;
+        }
+        tail = (uint8_t)(
+            TimeSync_Parse2(&cmd[10], &month) &&
+            TimeSync_Parse2(&cmd[13], &day) &&
+            TimeSync_Parse2(&cmd[16], &hour) &&
+            TimeSync_Parse2(&cmd[19], &minute) &&
+            TimeSync_Parse2(&cmd[22], &second));
+        if ((cmd[9] != '-') || (cmd[12] != '-') || (cmd[15] != ' ') ||
+            (cmd[18] != ':') || (cmd[21] != ':') || (tail == 0U) ||
+            (cmd[5] < '0') || (cmd[5] > '9') || (cmd[6] < '0') || (cmd[6] > '9') ||
+            (cmd[7] < '0') || (cmd[7] > '9') || (cmd[8] < '0') || (cmd[8] > '9'))
+        {
+            snprintf(reply, reply_size, "ERR TIME FORMAT");
+            return 0U;
+        }
+        year = (uint16_t)(((cmd[5] - '0') * 1000) + ((cmd[6] - '0') * 100) +
+                          ((cmd[7] - '0') * 10) + (cmd[8] - '0'));
+        if (BSP_RTC_SetDateTime(year, month, day, hour, minute, second) == 0U)
+        {
+            snprintf(reply, reply_size, "ERR TIME RANGE");
+            return 0U;
+        }
+        snprintf(reply, reply_size, "OK TIME=%04u-%02u-%02u %02u:%02u:%02u",
+                 (unsigned int)year, (unsigned int)month, (unsigned int)day,
+                 (unsigned int)hour, (unsigned int)minute, (unsigned int)second);
+        return 1U;
+    }
+
+    snprintf(reply, reply_size, "ERR UNKNOWN");
+    return 0U;
+}
+
 /* 初始化外设、创建信号量与任务 */
 void App_Init(void)
 {
@@ -630,6 +761,7 @@ void App_Init(void)
     xTaskCreate(vStepTask, "step", configMINIMAL_STACK_SIZE * 4, NULL, 2, NULL);
     xTaskCreate(vDisplayTask, "disp", configMINIMAL_STACK_SIZE * 4, NULL, 1, NULL);
     xTaskCreate(vTouchTask, "touch", configMINIMAL_STACK_SIZE * 2, NULL, 1, NULL);
+    App_MqttInit();
 
     BSP_USART_SendString("FreeRTOS: K1=LED K2=beep Touch=page Steps=MPU6050 TimeSync=UART\r\n");
 }

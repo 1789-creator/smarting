@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>smarting · MQTT 仪表盘</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, "Microsoft YaHei", sans-serif; }
+  body { margin: 0; background: #0d1420; color: #e8eef7; }
+  header { padding: 20px 24px 12px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: #8fa2bb; font-size: 13px; }
+  .wrap { display: grid; grid-template-columns: minmax(280px,380px) 1fr; gap: 16px; padding: 12px 24px 24px; }
+  .panel { background: #162132; border: 1px solid #2a3a52; border-radius: 12px; padding: 16px; }
+  label { display: block; font-size: 12px; color: #9bb0cc; margin: 10px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 9px 10px; border-radius: 8px; border: 1px solid #31445e; background: #0f1928; color: #e8eef7; outline: none; }
+  input:focus { border-color: #4cc9f0; }
+  button { cursor: pointer; border: 0; border-radius: 8px; padding: 9px 13px; font-size: 14px; color: #06121d; background: #49d3ff; font-weight: 700; }
+  button.ghost { background: #24354c; color: #cfe4fb; font-weight: 500; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 12px; background: #27364b; color: #9bb0cc; }
+  .badge.on { background: #113b31; color: #6ff2bb; }
+  .badge.off { background: #3b1820; color: #ff9cb0; }
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(150px, 1fr)); gap: 12px; }
+  .card { background: #101b2a; border: 1px solid #2a3b55; border-radius: 12px; padding: 14px; }
+  .card .k { color: #8fa2bb; font-size: 12px; }
+  .card .v { margin-top: 8px; font-size: 30px; font-weight: 750; letter-spacing: .3px; }
+  .temp .v { color: #ffb15c; } .humi .v { color: #6ff2bb; }
+  .steps .v { color: #6ad8ff; } .time .v { color: #d9e8ff; font-size: 21px; }
+  .wide { grid-column: 1 / -1; }
+  .cmdgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin-top: 10px; }
+  #log { white-space: pre-wrap; word-break: break-word; background: #0b1320; border-radius: 8px; padding: 10px; height: 220px; overflow: auto; font: 12px/1.55 Consolas, monospace; color: #a9c3de; }
+  @media (max-width: 800px) { .wrap { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>smarting · STM32 MQTT 仪表盘</h1>
+  <div class="sub">STM32F103 + ESP8266 + DHT11 + MPU6050 · MQTT 3.1.1 / WebSocket</div>
+</header>
+
+<div class="wrap">
+  <section class="panel">
+    <div class="row" style="margin-top:0">
+      <span id="connBadge" class="badge">未连接</span>
+      <span id="devBadge" class="badge">设备离线</span>
+    </div>
+    <label for="broker">MQTT WebSocket 地址</label>
+    <input id="broker" value="wss://broker.emqx.io:8084/mqtt">
+    <label for="prefix">主题前缀（与 mqtt_config.h 的 MQTT_TOPIC_PREFIX 一致）</label>
+    <input id="prefix" value="smarting/249051191072">
+    <label for="user">用户名（可选）</label>
+    <input id="user" placeholder="无认证留空">
+    <label for="pass">密码（可选）</label>
+    <input id="pass" type="password" placeholder="无认证留空">
+    <div class="row">
+      <button id="connectBtn">连接</button>
+      <button id="disconnectBtn" class="ghost" disabled>断开</button>
+    </div>
+    <hr style="border:0;border-top:1px solid #2a3a52;margin:16px 0">
+    <div style="font-size:12px;color:#8fa2bb;line-height:1.7">
+      Broker 默认 <b>broker.emqx.io:1883</b>；浏览器仪表盘通过 <b>8084/mqtt</b> WebSocket 连接。<br>
+      固件端把 mqtt_config.h 里的 WiFi SSID/密码填好后重新编译烧录，串口会打印 <b>MQTT: connected</b>。
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="cards">
+      <div class="card temp"><div class="k">温度</div><div class="v" id="temp">--</div></div>
+      <div class="card humi"><div class="k">湿度</div><div class="v" id="humi">--</div></div>
+      <div class="card steps"><div class="k">步数（晃一下 +1）</div><div class="v" id="steps">--</div></div>
+      <div class="card time"><div class="k">设备时间</div><div class="v" id="time">--</div></div>
+      <div class="card" id="pageCard"><div class="k">当前屏幕</div><div class="v" id="page" style="font-size:21px">--</div></div>
+      <div class="card" id="stepSensorCard"><div class="k">MPU6050 状态</div><div class="v" id="stepOk" style="font-size:21px">--</div></div>
+    </div>
+
+    <label style="margin-top:18px">下发到 &lt;prefix&gt;/cmd 的命令</label>
+    <div style="display:flex;gap:8px">
+      <input id="customCmd" placeholder="例如 STATUS 或 STEPS=0">
+      <button id="sendBtn" style="white-space:nowrap">发送</button>
+    </div>
+    <div class="cmdgrid">
+      <button class="ghost" data-cmd="STATUS">STATUS</button>
+      <button class="ghost" data-cmd="STEPS?">STEPS?</button>
+      <button class="ghost" data-cmd="STEPS=0">步数清零</button>
+      <button class="ghost" data-cmd="PAGE=0">显示第一屏</button>
+      <button class="ghost" data-cmd="PAGE=1">显示第二屏</button>
+      <button class="ghost" data-cmd="PAGE_TOGGLE">切换页面</button>
+      <button class="ghost" data-cmd="KEY1">LED / 页面切换</button>
+      <button class="ghost" data-cmd="KEY2">蜂鸣器 SOS</button>
+      <button class="ghost" id="syncBtn">同步电脑时间</button>
+      <button class="ghost" data-cmd="HELP">命令帮助</button>
+    </div>
+
+    <label style="margin-top:16px">消息日志</label>
+    <div id="log">等待连接…</div>
+  </section>
+</div>
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  let client = null;
+  const connBadge = $('connBadge'), devBadge = $('devBadge');
+  const logEl = $('log');
+  function log(s) { const t = new Date().toLocaleTimeString(); logEl.textContent = `[${t}] ${s}\n` + logEl.textContent; }
+  function setConn(on, text) { connBadge.className = 'badge ' + (on ? 'on' : ''); connBadge.textContent = text; }
+  function setDev(online) { devBadge.className = 'badge ' + (online ? 'on' : 'off'); devBadge.textContent = online ? '设备在线' : '设备离线'; }
+
+  function updateFromJson(obj) {
+    if (!obj || typeof obj !== 'object') return;
+    $('temp').textContent = (obj.temp_c === null || obj.temp_c === undefined) ? '--' : `${Number(obj.temp_c).toFixed(1)} ℃`;
+    $('humi').textContent = (obj.humi_pct === null || obj.humi_pct === undefined) ? '--' : `${Number(obj.humi_pct).toFixed(1)} %`;
+    if (obj.steps !== undefined) $('steps').textContent = obj.steps;
+    if (obj.time) $('time').textContent = obj.time;
+    if (obj.page === 0 || obj.page === 1) $('page').textContent = obj.page === 0 ? '第一屏（环境/计步）' : '第二屏（学生信息）';
+    else $('page').textContent = '--';
+    if (typeof obj.step_ok === 'boolean') { $('stepOk').textContent = obj.step_ok ? '已连接' : '未检测到'; $('stepOk').style.color = obj.step_ok ? '#6ff2bb' : '#ffb15c'; }
+    else $('stepOk').textContent = '--';
+  }
+
+  function prefix() { return $('prefix').value.trim().replace(/\/+$/, ''); }
+  function publishCmd(text) {
+    if (!client || !client.connected) { log('尚未连接 MQTT'); return; }
+    client.publish(prefix() + '/cmd', text, { qos: 0 }, (err) => { if (err) log('发布失败: ' + err.message); else log('已发送命令: ' + text); });
+  }
+
+  $('connectBtn').onclick = () => {
+    if (typeof mqtt === 'undefined') { log('mqtt.js 加载失败：请检查网络能否访问 unpkg.com，或把 mqtt.min.js 下载到本地同目录后改 script src。'); return; }
+    if (client) { try { client.end(true); } catch (e) {} client = null; }
+    const opts = { clientId: 'smarting_web_' + Math.random().toString(16).slice(2, 10), clean: true, connectTimeout: 8000, reconnectPeriod: 3000 };
+    const user = $('user').value.trim(); if (user) opts.username = user;
+    if ($('pass').value) opts.password = $('pass').value;
+    setConn(false, '连接中…');
+    client = mqtt.connect($('broker').value.trim(), opts);
+    client.on('connect', () => {
+      setConn(true, 'Broker 已连接');
+      const p = prefix();
+      client.subscribe([p + '/telemetry', p + '/status', p + '/response'], { qos: 0 }, (err) => { if (err) log('订阅失败: ' + err.message); else log('已订阅: ' + p + '/telemetry, /status, /response'); });
+      $('disconnectBtn').disabled = false;
+    });
+    client.on('reconnect', () => setConn(false, '重连中…'));
+    client.on('close', () => { setConn(false, '连接已断开'); setDev(false); });
+    client.on('error', (e) => log('连接错误: ' + (e.message || e)));
+    client.on('message', (topic, payload) => {
+      const text = payload.toString('utf8');
+      if (topic.endsWith('/status')) { setDev(text.trim() === 'online'); log(`status -> ${text}`); return; }
+      if (topic.endsWith('/telemetry')) {
+        try { const obj = JSON.parse(text); updateFromJson(obj); log('telemetry -> ' + text); } catch (e) { log('telemetry 非 JSON: ' + text); }
+        return;
+      }
+      if (topic.endsWith('/response')) { log('response -> ' + text); if (text.includes('STEPS=')) $('steps').textContent = text.split('STEPS=')[1].trim(); }
+    });
+  };
+  $('disconnectBtn').onclick = () => { if (client) { client.end(); client = null; } setConn(false, '未连接'); setDev(false); $('disconnectBtn').disabled = true; };
+  $('sendBtn').onclick = () => { const v = $('customCmd').value.trim(); if (v) publishCmd(v); };
+  $('customCmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('sendBtn').click(); });
+  document.querySelectorAll('[data-cmd]').forEach((b) => { b.onclick = () => publishCmd(b.dataset.cmd); });
+  $('syncBtn').onclick = () => {
+    const d = new Date(), z = (n) => String(n).padStart(2, '0');
+    publishCmd(`TIME=${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`);
+  };
+})();
+</script>
+</body>
+</html>
