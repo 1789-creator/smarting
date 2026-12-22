@@ -1,0 +1,13 @@
+{
+  "port": "COM5",
+  "baud": 115200,
+  "broker": "broker.emqx.io",
+  "broker_port": 1883,
+  "tls": false,
+  "username": "",
+  "password": "",
+  "prefix": "smarting/249051191072",
+  "client_id": "smarting_pc_bridge",
+  "device": "smarting_249051191072",
+  "interval": 5.0
+}

@@ -70,11 +70,6 @@ void ESP8266_FlushRx(void)
     s_rx_tail = s_rx_head;
 }
 
-const char *ESP8266_GetLastResponse(void)
-{
-    return s_resp;
-}
-
 void USART3_IRQHandler(void)
 {
     uint8_t ch;
@@ -139,16 +134,9 @@ static uint8_t ESP8266_WaitText(const char *expect, uint32_t timeout_ms)
 
 static uint8_t ESP8266_Command(const char *cmd, const char *expect, uint32_t timeout_ms)
 {
-    char line[192];
-    uint16_t n;
-
     ESP8266_FlushRx();
-    n = (uint16_t)snprintf(line, sizeof(line), "%s\r\n", cmd);
-    if (n >= sizeof(line))
-    {
-        n = (uint16_t)(sizeof(line) - 1U);
-    }
-    ESP8266_WriteRaw((const uint8_t *)line, n);
+    ESP8266_WriteRaw((const uint8_t *)cmd, (uint16_t)strlen(cmd));
+    ESP8266_WriteRaw((const uint8_t *)"\r\n", 2U);
     return ESP8266_WaitText(expect, timeout_ms);
 }
 
@@ -266,16 +254,13 @@ uint8_t ESP8266_OpenTcpTransparent(const char *host, uint16_t port, uint8_t use_
         }
         (void)ESP8266_Command("AT+CIPSSLSIZE=4096", "OK", 1000U);
         (void)ESP8266_Command("AT+CIPSSLCCONF=0", "OK", 1000U);
-        n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"SSL\",\"%s\",%u", host, (unsigned int)port);
     }
-    else
+    else if (ESP8266_Command("AT+CIPMODE=1", "OK", 1500U) == 0U)
     {
-        if (ESP8266_Command("AT+CIPMODE=1", "OK", 1500U) == 0U)
-        {
-            return 0U;
-        }
-        n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"TCP\",\"%s\",%u", host, (unsigned int)port);
+        return 0U;
     }
+    n = (uint16_t)snprintf(cmd, sizeof(cmd), "AT+CIPSTART=\"%s\",\"%s\",%u",
+                           (use_tls != 0U) ? "SSL" : "TCP", host, (unsigned int)port);
     if (n >= sizeof(cmd))
     {
         return 0U;

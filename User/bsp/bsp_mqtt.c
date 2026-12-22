@@ -16,13 +16,11 @@
 #include "task.h"
 #include <string.h>
 
-#define MQTT_TX_BUF_SIZE    512U
-#define MQTT_RX_BUF_SIZE    512U
-
-static uint8_t s_tx[MQTT_TX_BUF_SIZE];
-static uint8_t s_rx[MQTT_RX_BUF_SIZE];
+/* 同一任务串行收发，TX 发送完成后才会读取 RX，共用 512 字节缓冲可省 512B RAM */
+#define MQTT_BUF_SIZE    512U
+static uint8_t  s_buf[MQTT_BUF_SIZE];
 static uint8_t s_header = 0U;
-static uint16_t s_rx_len = 0U;
+static uint16_t s_buf_len = 0U;
 static uint16_t s_packet_id = 0U;
 
 static uint16_t MQTT_PutString(uint8_t *p, const char *s)
@@ -97,28 +95,28 @@ static int MQTT_ReadFrame(uint32_t first_timeout_ms)
         }
     }
 
-    if (rem >= MQTT_RX_BUF_SIZE)
+    if (rem >= MQTT_BUF_SIZE)
     {
         return -1;
     }
-    s_rx_len = (uint16_t)rem;
-    for (i = 0U; i < s_rx_len; i++)
+    s_buf_len = (uint16_t)rem;
+    for (i = 0U; i < s_buf_len; i++)
     {
         c = ESP8266_ReadRawByte(1000U);
         if (c < 0)
         {
             return -1;
         }
-        s_rx[i] = (uint8_t)c;
+        s_buf[i] = (uint8_t)c;
     }
     return 1;
 }
 
-static void MQTT_PublishAck(uint8_t packet_type, uint16_t packet_id)
+static void MQTT_PublishAck(uint16_t packet_id)
 {
     uint8_t ack[4];
 
-    ack[0] = packet_type;
+    ack[0] = 0x40U;   /* PUBACK */
     ack[1] = 0x02U;
     ack[2] = (uint8_t)(packet_id >> 8);
     ack[3] = (uint8_t)(packet_id & 0xFFU);
@@ -175,46 +173,46 @@ uint8_t MQTT_Connect(const char *client_id,
     {
         rem += (uint16_t)strlen(password) + 2U;
     }
-    if ((rem + 5U) > MQTT_TX_BUF_SIZE)
+    if ((rem + 5U) > MQTT_BUF_SIZE)
     {
         return 0U;
     }
 
     s_packet_id = 0U;
-    s_tx[pos++] = 0x10U;
-    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_tx[pos], rem));
-    s_tx[pos++] = 0x00U;   /* Protocol Name "MQTT" */
-    s_tx[pos++] = 0x04U;
-    s_tx[pos++] = 'M';
-    s_tx[pos++] = 'Q';
-    s_tx[pos++] = 'T';
-    s_tx[pos++] = 'T';
-    s_tx[pos++] = 0x04U;   /* Protocol Level 4 = MQTT 3.1.1 */
-    s_tx[pos++] = flags;
-    s_tx[pos++] = (uint8_t)(keepalive_sec >> 8);
-    s_tx[pos++] = (uint8_t)(keepalive_sec & 0xFFU);
+    s_buf[pos++] = 0x10U;
+    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_buf[pos], rem));
+    s_buf[pos++] = 0x00U;   /* Protocol Name "MQTT" */
+    s_buf[pos++] = 0x04U;
+    s_buf[pos++] = 'M';
+    s_buf[pos++] = 'Q';
+    s_buf[pos++] = 'T';
+    s_buf[pos++] = 'T';
+    s_buf[pos++] = 0x04U;   /* Protocol Level 4 = MQTT 3.1.1 */
+    s_buf[pos++] = flags;
+    s_buf[pos++] = (uint8_t)(keepalive_sec >> 8);
+    s_buf[pos++] = (uint8_t)(keepalive_sec & 0xFFU);
 
-    n = MQTT_PutString(&s_tx[pos], client_id);
+    n = MQTT_PutString(&s_buf[pos], client_id);
     pos = (uint16_t)(pos + n);
     if (use_will != 0U)
     {
-        n = MQTT_PutString(&s_tx[pos], will_topic);
+        n = MQTT_PutString(&s_buf[pos], will_topic);
         pos = (uint16_t)(pos + n);
-        n = MQTT_PutString(&s_tx[pos], (will_payload != 0) ? will_payload : "");
+        n = MQTT_PutString(&s_buf[pos], (will_payload != 0) ? will_payload : "");
         pos = (uint16_t)(pos + n);
     }
     if (use_user != 0U)
     {
-        n = MQTT_PutString(&s_tx[pos], username);
+        n = MQTT_PutString(&s_buf[pos], username);
         pos = (uint16_t)(pos + n);
     }
     if (use_pass != 0U)
     {
-        n = MQTT_PutString(&s_tx[pos], password);
+        n = MQTT_PutString(&s_buf[pos], password);
         pos = (uint16_t)(pos + n);
     }
 
-    if (ESP8266_SendRaw(s_tx, pos) != (uint32_t)pos)
+    if (ESP8266_SendRaw(s_buf, pos) != (uint32_t)pos)
     {
         return 0U;
     }
@@ -231,7 +229,7 @@ uint8_t MQTT_Connect(const char *client_id,
         {
             if ((s_header >> 4) == 2U)   /* CONNACK */
             {
-                if ((s_rx_len >= 2U) && (s_rx[1] == 0x00U))
+                if ((s_buf_len >= 2U) && (s_buf[1] == 0x00U))
                 {
                     return 1U;
                 }
@@ -255,24 +253,24 @@ uint8_t MQTT_Publish(const char *topic, const uint8_t *payload,
     }
     tlen = (uint16_t)strlen(topic);
     rem = (uint32_t)tlen + 2UL + (uint32_t)payload_len;
-    if ((tlen == 0U) || ((rem + 5U) > MQTT_TX_BUF_SIZE))
+    if ((tlen == 0U) || ((rem + 5U) > MQTT_BUF_SIZE))
     {
         return 0U;
     }
 
-    s_tx[pos++] = (uint8_t)(0x30U | ((retain != 0U) ? 0x01U : 0x00U));
-    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_tx[pos], rem));
-    s_tx[pos++] = (uint8_t)(tlen >> 8);
-    s_tx[pos++] = (uint8_t)(tlen & 0xFFU);
-    memcpy(&s_tx[pos], topic, tlen);
+    s_buf[pos++] = (uint8_t)(0x30U | ((retain != 0U) ? 0x01U : 0x00U));
+    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_buf[pos], rem));
+    s_buf[pos++] = (uint8_t)(tlen >> 8);
+    s_buf[pos++] = (uint8_t)(tlen & 0xFFU);
+    memcpy(&s_buf[pos], topic, tlen);
     pos = (uint16_t)(pos + tlen);
     if (payload_len != 0U)
     {
-        memcpy(&s_tx[pos], payload, payload_len);
+        memcpy(&s_buf[pos], payload, payload_len);
         pos = (uint16_t)(pos + payload_len);
     }
 
-    return (ESP8266_SendRaw(s_tx, pos) == (uint32_t)pos) ? 1U : 0U;
+    return (ESP8266_SendRaw(s_buf, pos) == (uint32_t)pos) ? 1U : 0U;
 }
 
 uint8_t MQTT_Subscribe(const char *topic, uint8_t qos)
@@ -287,7 +285,7 @@ uint8_t MQTT_Subscribe(const char *topic, uint8_t qos)
     }
     tlen = (uint16_t)strlen(topic);
     rem = (uint32_t)tlen + 5UL;   /* PacketID(2) + topic_len(2)+topic + requested QoS(1) */
-    if ((tlen == 0U) || ((rem + 5U) > MQTT_TX_BUF_SIZE))
+    if ((tlen == 0U) || ((rem + 5U) > MQTT_BUF_SIZE))
     {
         return 0U;
     }
@@ -297,17 +295,17 @@ uint8_t MQTT_Subscribe(const char *topic, uint8_t qos)
     {
         s_packet_id = 1U;
     }
-    s_tx[pos++] = 0x82U;   /* SUBSCRIBE */
-    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_tx[pos], rem));
-    s_tx[pos++] = (uint8_t)(s_packet_id >> 8);
-    s_tx[pos++] = (uint8_t)(s_packet_id & 0xFFU);
-    s_tx[pos++] = (uint8_t)(tlen >> 8);
-    s_tx[pos++] = (uint8_t)(tlen & 0xFFU);
-    memcpy(&s_tx[pos], topic, tlen);
+    s_buf[pos++] = 0x82U;   /* SUBSCRIBE */
+    pos = (uint16_t)(pos + MQTT_PutRemaining(&s_buf[pos], rem));
+    s_buf[pos++] = (uint8_t)(s_packet_id >> 8);
+    s_buf[pos++] = (uint8_t)(s_packet_id & 0xFFU);
+    s_buf[pos++] = (uint8_t)(tlen >> 8);
+    s_buf[pos++] = (uint8_t)(tlen & 0xFFU);
+    memcpy(&s_buf[pos], topic, tlen);
     pos = (uint16_t)(pos + tlen);
-    s_tx[pos++] = qos;
+    s_buf[pos++] = qos;
 
-    return (ESP8266_SendRaw(s_tx, pos) == (uint32_t)pos) ? 1U : 0U;
+    return (ESP8266_SendRaw(s_buf, pos) == (uint32_t)pos) ? 1U : 0U;
 }
 
 void MQTT_Ping(void)
@@ -347,48 +345,43 @@ int MQTT_Poll(MQTT_Message *msg)
     {
         flags = (uint8_t)(s_header & 0x0FU);
         qos = (uint8_t)((flags >> 1) & 0x03U);
-        if ((s_rx_len < 2U) || (qos == 3U))
+        if ((s_buf_len < 2U) || (qos > 1U))
         {
             return -1;
         }
-        tlen = (uint16_t)(((uint16_t)s_rx[0] << 8) | s_rx[1]);
+        tlen = (uint16_t)(((uint16_t)s_buf[0] << 8) | s_buf[1]);
         if ((tlen == 0U) || (tlen >= MQTT_MAX_TOPIC_LEN) ||
-            ((uint32_t)tlen + 2UL > s_rx_len))
+            ((uint32_t)tlen + 2UL > s_buf_len))
         {
             return -1;
         }
-        memcpy(msg->topic, &s_rx[2], tlen);
+        memcpy(msg->topic, &s_buf[2], tlen);
         msg->topic[tlen] = '\0';
         pos = (uint16_t)(2U + tlen);
         if (qos > 0U)
         {
-            if ((uint16_t)(pos + 2U) > s_rx_len)
+            if ((uint16_t)(pos + 2U) > s_buf_len)
             {
                 return -1;
             }
-            packet_id = (uint16_t)(((uint16_t)s_rx[pos] << 8) | s_rx[pos + 1U]);
+            packet_id = (uint16_t)(((uint16_t)s_buf[pos] << 8) | s_buf[pos + 1U]);
             pos = (uint16_t)(pos + 2U);
         }
-        if ((uint16_t)(s_rx_len - pos) > MQTT_MAX_PAYLOAD_LEN)
+        if ((uint16_t)(s_buf_len - pos) > MQTT_MAX_PAYLOAD_LEN)
         {
             return -1;
         }
-        msg->payload_len = (uint16_t)(s_rx_len - pos);
+        msg->payload_len = (uint16_t)(s_buf_len - pos);
         if (msg->payload_len != 0U)
         {
-            memcpy(msg->payload, &s_rx[pos], msg->payload_len);
+            memcpy(msg->payload, &s_buf[pos], msg->payload_len);
         }
         msg->qos = qos;
         msg->retain = (uint8_t)(flags & 0x01U);
 
         if (qos == 1U)
         {
-            MQTT_PublishAck(0x40U, packet_id);   /* PUBACK */
-        }
-        else if (qos == 2U)
-        {
-            /* 本端订阅 QoS0，正常不会走到这里；安全回 PUBREC 避免 Broker 卡住 */
-            MQTT_PublishAck(0x50U, packet_id);
+            MQTT_PublishAck(packet_id);
         }
         return 1;
     }

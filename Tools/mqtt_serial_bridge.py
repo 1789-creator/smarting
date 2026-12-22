@@ -58,18 +58,12 @@ class Bridge:
 
     def make_mqtt_client(self):
         client_id = self.args.client_id or f"smarting-bridge-{int(time.time()) % 100000}"
-        try:
-            c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id,
-                            protocol=mqtt.MQTTv311, clean_session=True)
-        except Exception:
-            c = mqtt.Client(client_id=client_id, protocol=mqtt.MQTTv311, clean_session=True)
+        c = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=client_id,
+                        protocol=mqtt.MQTTv311, clean_session=True)
         if self.args.username:
             c.username_pw_set(self.args.username, self.args.password or None)
         if self.args.tls:
-            if self.args.ca_cert:
-                c.tls_set(ca_certs=self.args.ca_cert)
-            else:
-                c.tls_set()
+            c.tls_set(ca_certs=self.args.ca_cert)
             if self.args.insecure:
                 c.tls_insecure_set(True)
         c.will_set(self.args.prefix + "/status", "offline", qos=0, retain=True)
@@ -95,26 +89,20 @@ class Bridge:
     def on_message(self, client, userdata, msg):
         if msg.topic != self.args.prefix + "/cmd":
             return
-        try:
-            cmd = msg.payload.decode("utf-8", errors="replace").strip()
-        except Exception:
-            return
+        cmd = msg.payload.decode("utf-8", errors="replace").strip()
         print("MQTT cmd:", cmd)
         self.handle_command(cmd)
 
     # ---------- helpers ----------
     def publish_telemetry(self):
-        st = dict(self.state)
-        t = st["temp"]
-        h = st["humi"]
         payload = {
             "device": self.args.device,
-            "temp_c": t,
-            "humi_pct": h,
-            "steps": st["steps"],
+            "temp_c": self.state["temp"],
+            "humi_pct": self.state["humi"],
+            "steps": self.state["steps"],
             "step_ok": None,
             "page": None,
-            "time": st["time"],
+            "time": self.state["time"],
         }
         # Re-format to match the firmware's JSON shape closely (temp_c/humi_pct numbers).
         self.mqtt.publish(self.args.prefix + "/telemetry", json.dumps(payload, ensure_ascii=False), qos=0)
@@ -135,8 +123,7 @@ class Bridge:
         if upper == "PING":
             self.publish_response("PONG")
         elif upper == "STATUS":
-            st = dict(self.state)
-            self.publish_response(json.dumps(st, ensure_ascii=False))
+            self.publish_response(json.dumps(self.state, ensure_ascii=False))
         elif upper == "HELP":
             self.publish_response("Bridge commands: PING, STATUS, STEPS?, STEPS=0, TIME?, TIME=YYYY-MM-DD HH:MM:SS")
         elif upper == "STEPS?":

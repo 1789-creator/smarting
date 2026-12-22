@@ -204,12 +204,37 @@ static uint8_t TimeSync_Parse2(const char *p, uint8_t *out)
     return 1U;
 }
 
+/* 解析 "TIME=YYYY-MM-DD HH:MM:SS"（24 字符），串口和 MQTT 共用 */
+static uint8_t App_ParseDateTime(const char *line, uint16_t *year,
+                                 uint8_t *month, uint8_t *day, uint8_t *hour,
+                                 uint8_t *minute, uint8_t *second)
+{
+    if ((strlen(line) != 24U) ||
+        (line[9] != '-') || (line[12] != '-') || (line[15] != ' ') ||
+        (line[18] != ':') || (line[21] != ':') ||
+        (line[5] < '0') || (line[5] > '9') || (line[6] < '0') || (line[6] > '9') ||
+        (line[7] < '0') || (line[7] > '9') || (line[8] < '0') || (line[8] > '9'))
+    {
+        return 0U;
+    }
+    if ((TimeSync_Parse2(&line[10], month) == 0U) ||
+        (TimeSync_Parse2(&line[13], day) == 0U) ||
+        (TimeSync_Parse2(&line[16], hour) == 0U) ||
+        (TimeSync_Parse2(&line[19], minute) == 0U) ||
+        (TimeSync_Parse2(&line[22], second) == 0U))
+    {
+        return 0U;
+    }
+    *year = (uint16_t)(((line[5] - '0') * 1000) + ((line[6] - '0') * 100) +
+                       ((line[7] - '0') * 10) + (line[8] - '0'));
+    return 1U;
+}
+
 static void TimeSync_HandleLine(const char *line)
 {
     char msg[64];
     uint16_t year;
     uint8_t month, day, hour, minute, second;
-    uint8_t tail;
 
     if (strcmp(line, "TIME?") == 0)
     {
@@ -239,35 +264,11 @@ static void TimeSync_HandleLine(const char *line)
         return;   /* 其他串口文本忽略，不影响 DHT11 上报 */
     }
 
-    /* 固定格式：TIME=2026-12-21 09:30:00，共 24 个字符 */
-    if (strlen(line) != 24U)
+    if (App_ParseDateTime(line, &year, &month, &day, &hour, &minute, &second) == 0U)
     {
         BSP_USART_SendString("TIME ERR\r\n");
         return;
     }
-
-    tail = (uint8_t)(
-        TimeSync_Parse2(&line[10], &month) &&
-        TimeSync_Parse2(&line[13], &day) &&
-        TimeSync_Parse2(&line[16], &hour) &&
-        TimeSync_Parse2(&line[19], &minute) &&
-        TimeSync_Parse2(&line[22], &second));
-
-    if ((line[9] != '-') || (line[12] != '-') || (line[15] != ' ') ||
-        (line[18] != ':') || (line[21] != ':') || (tail == 0U))
-    {
-        BSP_USART_SendString("TIME ERR\r\n");
-        return;
-    }
-
-    if ((line[5] < '0') || (line[5] > '9') || (line[6] < '0') || (line[6] > '9') ||
-        (line[7] < '0') || (line[7] > '9') || (line[8] < '0') || (line[8] > '9'))
-    {
-        BSP_USART_SendString("TIME ERR\r\n");
-        return;
-    }
-    year = (uint16_t)(((line[5] - '0') * 1000) + ((line[6] - '0') * 100) +
-                      ((line[7] - '0') * 10) + (line[8] - '0'));
 
     if (BSP_RTC_SetDateTime(year, month, day, hour, minute, second) == 0U)
     {
@@ -625,7 +626,6 @@ uint8_t App_RemoteCommand(const char *cmd, char *reply, uint16_t reply_size)
 {
     uint16_t year;
     uint8_t month, day, hour, minute, second;
-    uint8_t tail;
 
     if ((cmd == 0) || (reply == 0) || (reply_size == 0U))
     {
@@ -697,30 +697,10 @@ uint8_t App_RemoteCommand(const char *cmd, char *reply, uint16_t reply_size)
     }
     if (strncmp(cmd, "TIME=", 5U) == 0)
     {
-        if (strlen(cmd) != 24U)
+        if ((App_ParseDateTime(cmd, &year, &month, &day, &hour, &minute, &second) == 0U) ||
+            (BSP_RTC_SetDateTime(year, month, day, hour, minute, second) == 0U))
         {
-            snprintf(reply, reply_size, "ERR TIME FORMAT");
-            return 0U;
-        }
-        tail = (uint8_t)(
-            TimeSync_Parse2(&cmd[10], &month) &&
-            TimeSync_Parse2(&cmd[13], &day) &&
-            TimeSync_Parse2(&cmd[16], &hour) &&
-            TimeSync_Parse2(&cmd[19], &minute) &&
-            TimeSync_Parse2(&cmd[22], &second));
-        if ((cmd[9] != '-') || (cmd[12] != '-') || (cmd[15] != ' ') ||
-            (cmd[18] != ':') || (cmd[21] != ':') || (tail == 0U) ||
-            (cmd[5] < '0') || (cmd[5] > '9') || (cmd[6] < '0') || (cmd[6] > '9') ||
-            (cmd[7] < '0') || (cmd[7] > '9') || (cmd[8] < '0') || (cmd[8] > '9'))
-        {
-            snprintf(reply, reply_size, "ERR TIME FORMAT");
-            return 0U;
-        }
-        year = (uint16_t)(((cmd[5] - '0') * 1000) + ((cmd[6] - '0') * 100) +
-                          ((cmd[7] - '0') * 10) + (cmd[8] - '0'));
-        if (BSP_RTC_SetDateTime(year, month, day, hour, minute, second) == 0U)
-        {
-            snprintf(reply, reply_size, "ERR TIME RANGE");
+            snprintf(reply, reply_size, "ERR TIME FORMAT/RANGE");
             return 0U;
         }
         snprintf(reply, reply_size, "OK TIME=%04u-%02u-%02u %02u:%02u:%02u",

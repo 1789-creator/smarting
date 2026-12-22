@@ -32,60 +32,46 @@ static const char s_help[] =
     "STEPS?, STEPS=0, PAGE=0, PAGE=1, PAGE_TOGGLE, "
     "KEY1/LED_TOGGLE, KEY2/BEEP_TOGGLE, HELP";
 
-static void MQTT_Log(const char *text)
+static uint8_t MQTT_Topic(char *dst, uint16_t size, const char *suffix)
 {
-    BSP_USART_SendString(text);
+    int n = snprintf(dst, size, "%s/%s", MQTT_TOPIC_PREFIX, suffix);
+    return ((n > 0) && ((uint16_t)n < size)) ? 1U : 0U;
 }
 
 static uint8_t MQTT_BuildTopics(void)
 {
-    int n1 = snprintf(s_topic_telemetry, sizeof(s_topic_telemetry), "%s/telemetry", MQTT_TOPIC_PREFIX);
-    int n2 = snprintf(s_topic_status, sizeof(s_topic_status), "%s/status", MQTT_TOPIC_PREFIX);
-    int n3 = snprintf(s_topic_cmd, sizeof(s_topic_cmd), "%s/cmd", MQTT_TOPIC_PREFIX);
-    int n4 = snprintf(s_topic_response, sizeof(s_topic_response), "%s/response", MQTT_TOPIC_PREFIX);
-    if ((n1 <= 0) || (n2 <= 0) || (n3 <= 0) || (n4 <= 0) ||
-        ((uint16_t)n1 >= sizeof(s_topic_telemetry)) || ((uint16_t)n2 >= sizeof(s_topic_status)) ||
-        ((uint16_t)n3 >= sizeof(s_topic_cmd)) || ((uint16_t)n4 >= sizeof(s_topic_response)))
-    {
-        return 0U;
-    }
-    return 1U;
+    return MQTT_Topic(s_topic_telemetry, (uint16_t)sizeof(s_topic_telemetry), "telemetry") &&
+           MQTT_Topic(s_topic_status, (uint16_t)sizeof(s_topic_status), "status") &&
+           MQTT_Topic(s_topic_cmd, (uint16_t)sizeof(s_topic_cmd), "cmd") &&
+           MQTT_Topic(s_topic_response, (uint16_t)sizeof(s_topic_response), "response");
 }
 
 static uint16_t MQTT_BuildTelemetry(char *buf, uint16_t size)
 {
     AppTelemetry_t t;
+    char temp_buf[16], humi_buf[16];
+    const char *temp_s = "null";
+    const char *humi_s = "null";
     int n;
 
     App_GetTelemetry(&t);
     if (t.dht_valid != 0U)
     {
-        n = snprintf(buf, size,
-                     "{\"device\":\"%s\",\"temp_c\":%d.%d,\"humi_pct\":%d.%d,"
-                     "\"steps\":%lu,\"step_ok\":%s,\"page\":%u,"
-                     "\"time\":\"%04u-%02u-%02u %02u:%02u:%02u\"}",
-                     MQTT_CLIENT_ID,
-                     (int)(t.temp10 / 10), (int)(t.temp10 % 10),
-                     (int)(t.humi10 / 10), (int)(t.humi10 % 10),
-                     (unsigned long)t.steps,
-                     (t.step_available != 0U) ? "true" : "false",
-                     (unsigned int)t.page,
-                     (unsigned int)t.year, (unsigned int)t.month, (unsigned int)t.day,
-                     (unsigned int)t.hour, (unsigned int)t.minute, (unsigned int)t.second);
+        (void)snprintf(temp_buf, sizeof(temp_buf), "%d.%d",
+                       (int)(t.temp10 / 10), (int)(t.temp10 % 10));
+        (void)snprintf(humi_buf, sizeof(humi_buf), "%d.%d",
+                       (int)(t.humi10 / 10), (int)(t.humi10 % 10));
+        temp_s = temp_buf;
+        humi_s = humi_buf;
     }
-    else
-    {
-        n = snprintf(buf, size,
-                     "{\"device\":\"%s\",\"temp_c\":null,\"humi_pct\":null,"
-                     "\"steps\":%lu,\"step_ok\":%s,\"page\":%u,"
-                     "\"time\":\"%04u-%02u-%02u %02u:%02u:%02u\"}",
-                     MQTT_CLIENT_ID,
-                     (unsigned long)t.steps,
-                     (t.step_available != 0U) ? "true" : "false",
-                     (unsigned int)t.page,
-                     (unsigned int)t.year, (unsigned int)t.month, (unsigned int)t.day,
-                     (unsigned int)t.hour, (unsigned int)t.minute, (unsigned int)t.second);
-    }
+    n = snprintf(buf, size,
+                 "{\"device\":\"%s\",\"temp_c\":%s,\"humi_pct\":%s,"
+                 "\"steps\":%lu,\"step_ok\":%s,\"page\":%u,"
+                 "\"time\":\"%04u-%02u-%02u %02u:%02u:%02u\"}",
+                 MQTT_CLIENT_ID, temp_s, humi_s, (unsigned long)t.steps,
+                 (t.step_available != 0U) ? "true" : "false", (unsigned int)t.page,
+                 (unsigned int)t.year, (unsigned int)t.month, (unsigned int)t.day,
+                 (unsigned int)t.hour, (unsigned int)t.minute, (unsigned int)t.second);
 
     if ((n <= 0) || ((uint16_t)n >= size))
     {
@@ -117,7 +103,6 @@ static void MQTT_PublishResponse(const char *text)
 static void MQTT_HandleMessage(const MQTT_Message *msg)
 {
     uint16_t len;
-    uint8_t ok;
 
     if (strcmp(msg->topic, s_topic_cmd) != 0)
     {
@@ -152,10 +137,10 @@ static void MQTT_HandleMessage(const MQTT_Message *msg)
         return;
     }
 
-    ok = App_RemoteCommand(s_cmd, s_reply, (uint16_t)sizeof(s_reply));
+    (void)App_RemoteCommand(s_cmd, s_reply, (uint16_t)sizeof(s_reply));
     if (s_reply[0] == '\0')
     {
-        snprintf(s_reply, sizeof(s_reply), ok ? "OK" : "ERR");
+        (void)strcpy(s_reply, "ERR");
     }
     MQTT_PublishResponse(s_reply);
 }
@@ -167,43 +152,38 @@ static void vMqttTask(void *pv)
     TickType_t last_ping;
     uint8_t waiting_pong;
     int r;
-    uint8_t first_connect = 1U;
 
     (void)pv;
 
     if ((MQTT_WIFI_SSID[0] == '\0') || (strcmp(MQTT_WIFI_SSID, "YOUR_WIFI_SSID") == 0))
     {
-        MQTT_Log("MQTT disabled: set WiFi SSID/password in User/app/mqtt_config.h\r\n");
+        BSP_USART_SendString("MQTT disabled: set WiFi SSID/password in User/app/mqtt_config.h\r\n");
         vTaskDelete(NULL);
         return;
     }
     if (MQTT_BuildTopics() == 0U)
     {
-        MQTT_Log("MQTT disabled: MQTT_TOPIC_PREFIX too long\r\n");
+        BSP_USART_SendString("MQTT disabled: MQTT_TOPIC_PREFIX too long\r\n");
         vTaskDelete(NULL);
         return;
     }
 
     ESP8266_Init();
+    ESP8266_ResetModule();
     for (;;)
     {
-        if (first_connect != 0U)
-        {
-            ESP8266_ResetModule();
-            first_connect = 0U;
-        }
-        MQTT_Log("MQTT: connecting WiFi...\r\n");
+        BSP_USART_SendString("MQTT: connecting WiFi...\r\n");
         if (ESP8266_JoinWiFi(MQTT_WIFI_SSID, MQTT_WIFI_PASSWORD) == 0U)
         {
-            MQTT_Log("MQTT: WiFi join failed\r\n");
+            BSP_USART_SendString("MQTT: WiFi join failed\r\n");
             ESP8266_ResetModule();
             vTaskDelay(pdMS_TO_TICKS(10000));
             continue;
         }
-        MQTT_Log("MQTT: WiFi OK, opening TCP...\r\n");
+        BSP_USART_SendString("MQTT: WiFi OK, opening connection...\r\n");
         if (ESP8266_OpenTcpTransparent(MQTT_BROKER_HOST, MQTT_BROKER_PORT, MQTT_USE_TLS) == 0U)
         {
-            MQTT_Log("MQTT: TCP connect failed\r\n");
+            BSP_USART_SendString("MQTT: TCP/TLS connect failed\r\n");
             ESP8266_ResetModule();
             vTaskDelay(pdMS_TO_TICKS(5000));
             continue;
@@ -211,7 +191,7 @@ static void vMqttTask(void *pv)
         if (MQTT_Connect(MQTT_CLIENT_ID, MQTT_USERNAME, MQTT_PASSWORD,
                          s_topic_status, "offline", MQTT_KEEPALIVE_SEC) == 0U)
         {
-            MQTT_Log("MQTT: broker connect failed\r\n");
+            BSP_USART_SendString("MQTT: broker connect failed\r\n");
             ESP8266_ResetModule();
             vTaskDelay(pdMS_TO_TICKS(5000));
             continue;
@@ -224,14 +204,14 @@ static void vMqttTask(void *pv)
         last_pub = now;
         last_ping = now;
         waiting_pong = 0U;
-        MQTT_Log("MQTT: connected\r\n");
+        BSP_USART_SendString("MQTT: connected\r\n");
 
         for (;;)
         {
             r = MQTT_Poll(&s_msg);
             if (r < 0)
             {
-                MQTT_Log("MQTT: connection lost\r\n");
+                BSP_USART_SendString("MQTT: connection lost\r\n");
                 break;
             }
             now = xTaskGetTickCount();
@@ -263,7 +243,7 @@ static void vMqttTask(void *pv)
                 ((TickType_t)(now - last_ping) >=
                  pdMS_TO_TICKS((uint32_t)MQTT_KEEPALIVE_SEC * 1000UL)))
             {
-                MQTT_Log("MQTT: keepalive timeout\r\n");
+                BSP_USART_SendString("MQTT: keepalive timeout\r\n");
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(20));

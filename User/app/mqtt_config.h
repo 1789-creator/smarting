@@ -2,20 +2,21 @@
  * @file    mqtt_config.h
  * @brief   WiFi / MQTT 参数配置（复制或直接修改这里的 WiFi、Broker、主题）
  *
- * MQTT 采用 MQTT 3.1.1、TCP 1883、QoS 0。
+ * MQTT 采用 MQTT 3.1.1、QoS 0；可按 Broker 要求选择 TCP 1883 或 TLS 8883。
  * WiFi SSID 留空时固件不会启动联网，其他功能（测温湿度/计步/校时）照常运行。
  */
 #ifndef __MQTT_CONFIG_H
 #define __MQTT_CONFIG_H
 
 /* ===== 1. WiFi ===== */
-#define MQTT_WIFI_SSID          ""                  /* 改成你的 2.4GHz WiFi 名称 */
-#define MQTT_WIFI_PASSWORD      ""                  /* WiFi 密码 */
+#define MQTT_WIFI_SSID          ""                  /* 只支持 2.4GHz WiFi */
+#define MQTT_WIFI_PASSWORD      ""
 
 /* ===== 2. MQTT Broker ===== */
-/* 默认是 EMQX 公共测试 Broker，也可以换成自己的私有服务器 */
+/* 公共测试 Broker；私有服务器按实际地址修改 */
 #define MQTT_BROKER_HOST        "broker.emqx.io"
 #define MQTT_BROKER_PORT        1883U
+#define MQTT_USE_TLS            0U                  /* TLS 服务器改为 1，端口通常 8883 */
 #define MQTT_USERNAME           ""                  /* 无认证留空 */
 #define MQTT_PASSWORD           ""
 #define MQTT_CLIENT_ID          "smarting_249051191072"
